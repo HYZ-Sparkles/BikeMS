@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+
+# 依赖锁文件由 uv 管理
+# uv.lock 已提交（保持团队一致）
+
+# 项目
+.env
+.env.local
+.env.*.local
+
+# 日志
+logs/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# mypy
+.mypy_cache/
+
+# ruff
+.ruff_cache/
