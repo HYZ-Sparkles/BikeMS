@@ -1,6 +1,6 @@
 # 01：骨架与认证（walking skeleton）
 
-Status: ready-for-agent
+Status: ready-for-human
 
 **要建什么：** 系统能跑起来的最小可演示骨架。后端：uv 管理的 FastAPI 应用（src 布局）、PostgreSQL 连接、pytest 测试基座（单一 HTTP API 接缝：TestClient 打真实测试库、每测干净状态）；注册（仅普通用户，用户名 3~20 字符全局唯一、密码至少 6 位且二次确认）、登录（24 小时无状态登录态）、修改密码（成功后全部既有登录态立即失效）、退出登录；管理员由脚本注册。前端：Vite + Vue 3 脚手架、进入界面（登录/注册）、登录后按角色跳转（普通用户 → 地图骑行占位页、管理员 → 管理后台占位页）、用户管理界面外壳（个人信息卡含角色标识、修改密码、退出登录；管理员版仅此三项）。
 
@@ -11,3 +11,7 @@ Status: ready-for-agent
 - [ ] 普通用户登录落地地图骑行占位页，管理员落地管理后台占位页
 - [ ] 管理员版用户管理不出现充值、流水、信用分、骑行记录、报修记录入口
 - [ ] 测试基座建立先例：每测独立干净状态，认证行为全部有 API 测试
+
+## Comments
+
+- 2026-09-01 实现 + 双轴 code-review 完成并提交（2c41871）。验收标准逐条核对通过；API 测试 7/7 绿；前端 build 通过。管理员脚本默认 admin/admin123（uv run python scripts/register_admin.py）。测试会清空 bikedatabase 业务表，README 已注明专用库覆盖方式。
