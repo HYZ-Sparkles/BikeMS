@@ -20,25 +20,11 @@ from helpers import (
     db_execute,
     db_fetch,
     db_fetchval,
+    insert_bike,
     login_user,
+    make_admin,
     register_user,
 )
-
-
-def _make_admin(client: TestClient, username: str = "boss") -> tuple[int, str]:
-    """真实注册流程造普通用户，直连升 role=1 后登录（管理员无注册入口）。"""
-    body = register_user(client, username)
-    db_execute("UPDATE users SET role = 1 WHERE user_id = $1", body["user_id"])
-    return body["user_id"], login_user(client, username)
-
-
-def _insert_bike(status: int = 0) -> int:
-    """直插一辆车，返回 bike_id。"""
-    return db_fetch(
-        "INSERT INTO bikes (status, created_at) VALUES ($1, $2) RETURNING bike_id",
-        status,
-        datetime(2025, 12, 1, 0, 0, 0),
-    )[0]["bike_id"]
 
 
 def _set_bike_status(bike_id: int, status: int) -> None:
@@ -140,13 +126,13 @@ def _as_cells(items: list[dict]) -> dict[tuple[float, float], int]:
 def test_overview_every_field_matches_seed(client: TestClient) -> None:
     """总览逐字段与库中数据一致：用户/车辆数、四态分布、今日/累计订单、
     充值/消费总额、待处理报修数。"""
-    admin_uid, admin_token = _make_admin(client, "boss")
+    admin_uid, admin_token = make_admin(client, "boss")
     alice = register_user(client, "alice")  # 普通用户同样计入 user_count
     register_user(client, "bob")
 
     # 车辆先全部按正常态落地（触发器要求插单时车辆可用），插单后再改四态终态：
     # 目标分布 3 正常 / 2 骑行中 / 1 故障 / 1 报废（bike_total = 7）
-    b1, b2, b3, b4, b5, b6, b7 = (_insert_bike() for _ in range(7))
+    b1, b2, b3, b4, b5, b6, b7 = (insert_bike() for _ in range(7))
     for bike_id, status_ in ((b4, 1), (b5, 1), (b6, 2), (b7, 3)):
         _set_bike_status(bike_id, status_)
 
@@ -214,7 +200,7 @@ def test_overview_every_field_matches_seed(client: TestClient) -> None:
 def test_overview_empty_business_tables_zero_filled(client: TestClient) -> None:
     """空库（仅登录的管理员自己）：车辆四态缺态补 0，各项计数为 0。"""
     register_user(client, "alice")
-    _, admin_token = _make_admin(client, "boss")
+    _, admin_token = make_admin(client, "boss")
 
     body = _get_overview(client, admin_token)
     assert body["user_count"] == 2  # alice + boss
@@ -233,8 +219,8 @@ def test_overview_empty_business_tables_zero_filled(client: TestClient) -> None:
 def test_daily_aggregation_matches_seed(client: TestClient) -> None:
     """按日聚合：订单量按 start_time 口径、收入按 type=1 流水口径；day 升序，
     只有订单没有消费 / 只有消费没有订单的日子都保留（FULL OUTER JOIN 补零）。"""
-    admin_uid, admin_token = _make_admin(client, "boss")
-    bike_id = _insert_bike()
+    admin_uid, admin_token = make_admin(client, "boss")
+    bike_id = insert_bike()
     _grant_riding(admin_uid)
 
     # 01-01 两单、01-02 一单；01-03 无订单
@@ -264,8 +250,8 @@ def test_daily_aggregation_matches_seed(client: TestClient) -> None:
 
 def test_daily_date_range_filter(client: TestClient) -> None:
     """日期范围筛选（含两端）生效；空区间返回空列表。"""
-    admin_uid, admin_token = _make_admin(client, "boss")
-    bike_id = _insert_bike()
+    admin_uid, admin_token = make_admin(client, "boss")
+    bike_id = insert_bike()
     _grant_riding(admin_uid)
     _insert_order(admin_uid, bike_id, datetime(2026, 1, 1, 8, 0), 121.47, 31.23)
     _insert_order(admin_uid, bike_id, datetime(2026, 1, 2, 8, 0), 121.47, 31.23)
@@ -291,7 +277,7 @@ def test_daily_date_range_filter(client: TestClient) -> None:
 
 def test_daily_empty_db_returns_empty_list(client: TestClient) -> None:
     """空库返回空列表而非报错。"""
-    _, admin_token = _make_admin(client, "boss")
+    _, admin_token = make_admin(client, "boss")
     assert _get_daily(client, admin_token) == {"items": []}
 
 
@@ -300,8 +286,8 @@ def test_daily_empty_db_returns_empty_list(client: TestClient) -> None:
 # ============================================================
 def test_heatmap_start_and_end_kinds(client: TestClient) -> None:
     """kind=start / end 各自按起/终点聚合到约百米格；终点为空的订单不计入 end。"""
-    admin_uid, admin_token = _make_admin(client, "boss")
-    bike_id = _insert_bike()
+    admin_uid, admin_token = make_admin(client, "boss")
+    bike_id = insert_bike()
     _grant_riding(admin_uid)
 
     # o1/o2 起点落入同格 (121.474, 31.230)、终点同格 (121.490, 31.251)；
@@ -331,8 +317,8 @@ def test_heatmap_start_and_end_kinds(client: TestClient) -> None:
 
 def test_heatmap_date_range_filter(client: TestClient) -> None:
     """日期范围按 start_time::date 过滤（含两端）。"""
-    admin_uid, admin_token = _make_admin(client, "boss")
-    bike_id = _insert_bike()
+    admin_uid, admin_token = make_admin(client, "boss")
+    bike_id = insert_bike()
     _grant_riding(admin_uid)
     _insert_order(admin_uid, bike_id, datetime(2026, 1, 1, 8, 0), 121.4737, 31.2304)
     _insert_order(admin_uid, bike_id, datetime(2026, 1, 2, 8, 0), 121.5007, 31.2106)
@@ -347,7 +333,7 @@ def test_heatmap_date_range_filter(client: TestClient) -> None:
 
 def test_heatmap_invalid_kind_rejected(client: TestClient) -> None:
     """kind 非法（Literal 校验）返回 422。"""
-    _, admin_token = _make_admin(client, "boss")
+    _, admin_token = make_admin(client, "boss")
     for kind in ("middle", "", "START"):
         resp = client.get(
             "/api/v1/stats/heatmap", headers=bearer_headers(admin_token), params={"kind": kind}
@@ -381,7 +367,7 @@ def test_stats_require_admin(client: TestClient) -> None:
     )
 
     # 管理员 200（带数据场景由其余用例覆盖）
-    _, admin_token = _make_admin(client, "boss")
+    _, admin_token = make_admin(client, "boss")
     assert client.get(
         "/api/v1/stats/overview", headers=bearer_headers(admin_token)
     ).status_code == 200

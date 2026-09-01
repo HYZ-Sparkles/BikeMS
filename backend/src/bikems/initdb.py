@@ -28,6 +28,7 @@ import warnings
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 
 import asyncpg
@@ -51,6 +52,14 @@ _EARTH_RADIUS_M = 6371000.0
 # 历史导入需要按名禁用的业务触发器（sql/triggers.sql；随工单充实）。
 # 导入期间未被禁用的开锁校验会拒绝全部历史订单（派生用户余额为 0）
 _ORDER_TRIGGER_NAMES = ("trg_orders_before_insert",)
+
+
+class _TriggerMode(StrEnum):
+    """导入期间业务触发器的禁用方式（决定结束后的恢复动作）。"""
+
+    REPLICA = "replica"  # SET session_replication_role=replica（超级用户参数，连 FK 校验一次全关）
+    ALTER = "alter"      # 逐个 ALTER TABLE orders DISABLE TRIGGER（表 owner 可行）
+    NONE = "none"        # 两者都不可用：告警降级继续（见 _try_disable_triggers 注释）
 
 
 @dataclass
@@ -78,39 +87,39 @@ def _haversine_m(x1: float, y1: float, x2: float, y2: float) -> float:
     return 2 * _EARTH_RADIUS_M * math.asin(math.sqrt(a))
 
 
-async def _try_disable_triggers(conn: asyncpg.Connection) -> str:
+async def _try_disable_triggers(conn: asyncpg.Connection) -> _TriggerMode:
     """尝试禁用业务触发器（与 FK 即时校验），返回禁用方式。
 
-    返回值：``"replica"`` = SET session_replication_role=replica 成功（超级用户
-    参数，触发器与 FK 即时校验一次全关）；``"alter"`` = 无该权限，降级为对 orders
-    逐个 ALTER TABLE ... DISABLE TRIGGER（bikemanager 是表 owner，可行——开锁
-    五项校验触发器会把历史订单全部拦下，必须禁用导入才能走通）；``"none"`` =
-    两者都不可用，告警降级继续而不是让一键初始化整体失败——数据本身满足 FK，
-    且按 users → bikes → orders 顺序落库，但必须告警提醒运维提权。
+    REPLICA：SET session_replication_role=replica 成功（超级用户参数，触发器与
+    FK 即时校验一次全关）；ALTER：无该权限，降级为对 orders 逐个
+    ALTER TABLE ... DISABLE TRIGGER（bikemanager 是表 owner，可行——开锁五项
+    校验触发器会把历史订单全部拦下，必须禁用导入才能走通）；NONE：两者都不可用，
+    告警降级继续而不是让一键初始化整体失败——数据本身满足 FK，且按
+    users → bikes → orders 顺序落库，但必须告警提醒运维提权。
     """
     try:
         await conn.execute("SET session_replication_role = replica")
-        return "replica"
+        return _TriggerMode.REPLICA
     except asyncpg.exceptions.InsufficientPrivilegeError:
         pass
     try:
         for name in _ORDER_TRIGGER_NAMES:
             await conn.execute(f"ALTER TABLE orders DISABLE TRIGGER {name}")
-        return "alter"
+        return _TriggerMode.ALTER
     except asyncpg.exceptions.InsufficientPrivilegeError:
         warnings.warn(
             "无权限禁用业务触发器（SET session_replication_role=replica 与"
             " ALTER TABLE ... DISABLE TRIGGER 均失败），本次导入未禁用业务触发器",
             stacklevel=2,
         )
-        return "none"
+        return _TriggerMode.NONE
 
 
-async def _restore_triggers(conn: asyncpg.Connection, mode: str) -> None:
+async def _restore_triggers(conn: asyncpg.Connection, mode: _TriggerMode) -> None:
     """按 _try_disable_triggers 返回的方式恢复触发器与 FK 即时校验。"""
-    if mode == "replica":
+    if mode is _TriggerMode.REPLICA:
         await conn.execute("SET session_replication_role = origin")
-    elif mode == "alter":
+    elif mode is _TriggerMode.ALTER:
         for name in _ORDER_TRIGGER_NAMES:
             await conn.execute(f"ALTER TABLE orders ENABLE TRIGGER {name}")
 

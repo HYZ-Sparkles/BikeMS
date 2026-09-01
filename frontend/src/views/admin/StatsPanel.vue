@@ -7,17 +7,12 @@
 import { onMounted, ref } from 'vue'
 
 import { adminApi } from '../../api/admin'
-
-// 后端时间戳（ISO）→ 'YYYY-MM-DD HH:mm:ss'（与 ProfileView 同款处理）
-const formatTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
-
-// 秒 → 'x 小时 y 分'（不足 1 小时只显分钟）
-function formatDuration(sec) {
-  const totalMin = Math.round(Number(sec) / 60)
-  const h = Math.floor(totalMin / 60)
-  const m = totalMin % 60
-  return h > 0 ? `${h} 小时 ${m} 分` : `${m} 分`
-}
+import {
+  BIKE_STATUS_META,
+  TX_TYPE_META,
+  formatDurationMinutes,
+  formatTime,
+} from '../../utils/format'
 
 // ============================================================
 // 子页签 1：用户骑行统计
@@ -94,14 +89,6 @@ const bikePage = ref(1)
 const bikePageSize = ref(10)
 const bikeStatus = ref(null) // null 全部 / 0 正常 / 1 骑行中 / 2 故障 / 3 报废
 
-// 状态 → 标签文案与配色（表格与筛选下拉共用）
-const BIKE_STATUS_META = {
-  0: { label: '正常', tag: 'success' },
-  1: { label: '骑行中', tag: 'primary' },
-  2: { label: '故障', tag: 'warning' },
-  3: { label: '报废', tag: 'info' },
-}
-
 async function loadBikes() {
   bikeLoading.value = true
   try {
@@ -136,12 +123,6 @@ const txRange = ref([]) // [开始日期, 结束日期]，value-format YYYY-MM-D
 const selectedUserId = ref(null) // 选中的目标用户
 const userOptions = ref([]) // 远程搜索候选 [{ value: user_id, label: username }]
 const userSearching = ref(false)
-
-// 类型 → 标签文案与配色（与 ProfileView 流水表同一口径）
-const TX_TYPE_META = {
-  0: { label: '充值', tag: 'success' },
-  1: { label: '消费', tag: 'warning' },
-}
 
 // 借用户骑行统计接口按用户名模糊匹配候选（page_size 放大供挑选）
 async function searchUsers(query) {
@@ -217,7 +198,7 @@ onMounted(() => {
         <el-table-column prop="username" label="用户名" min-width="120" />
         <el-table-column prop="total_rides" label="总次数" sortable="custom" width="110" />
         <el-table-column prop="total_duration" label="总时长" sortable="custom" width="140">
-          <template #default="{ row }">{{ formatDuration(row.total_duration_sec) }}</template>
+          <template #default="{ row }">{{ formatDurationMinutes(row.total_duration_sec) }}</template>
         </el-table-column>
         <el-table-column prop="total_distance" label="总距离" sortable="custom" width="120">
           <template #default="{ row }">{{ (row.total_distance_m / 1000).toFixed(1) }} km</template>

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { useSimStore } from '../../stores/sim'
+import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS, TRACK_MAX_POINTS } from '../../utils/ride'
 
 // 骑行面板（工单 05）：已骑时长 / 本地费用估算 / 轨迹上报状态。
 // 「结束骑行」按钮由工单 06 接入（底部留位）；模拟移动控件由工单 10 接入。
@@ -50,8 +51,12 @@ const fee = computed(() => {
   return Math.ceil(elapsedSeconds.value / billing_unit) * 1
 })
 
-// 上报节奏（ADR 0003）：默认每 5 秒一点，模拟模式 1 秒一点
-const reportIntervalText = computed(() => (sim.simMode ? '每 1 秒' : '每 5 秒'))
+// 上报节奏文案与 RideView 的定时器共用 utils/ride.js 常量（改节奏只动一处）
+const reportIntervalText = computed(() =>
+  sim.simMode
+    ? `每 ${SIM_REPORT_INTERVAL_MS / 1000} 秒`
+    : `每 ${REPORT_INTERVAL_MS / 1000} 秒`,
+)
 </script>
 
 <template>
@@ -74,7 +79,7 @@ const reportIntervalText = computed(() => (sim.simMode ? '每 1 秒' : '每 5 �
         <span class="value">{{ points }}</span>
       </div>
     </div>
-    <div class="hint">轨迹{{ reportIntervalText }}上报一点，上限 2000 点后停止追加。</div>
+    <div class="hint">轨迹{{ reportIntervalText }}上报一点，上限 {{ TRACK_MAX_POINTS }} 点后停止追加。</div>
     <!-- 工单 06：结束骑行按钮接入位（布局预留） -->
     <div class="end-slot"></div>
   </div>

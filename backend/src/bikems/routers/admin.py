@@ -11,7 +11,7 @@
 表达式干净表达，故用户统计走 text()），杜绝注入。
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bikems.core import require_admin
 from bikems.database import get_db
-from bikems.models import Bike, Transaction, User
+from bikems.models import Bike, User
+from bikems.routers.users import paginate_transactions
 from bikems.schemas import (
     AdminBikePageResponse,
     TransactionPageResponse,
@@ -167,33 +168,12 @@ async def user_transactions(
             status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在"
         )
 
-    conds = [Transaction.user_id == user_id]
-    if type_ is not None:
-        conds.append(Transaction.type == type_)
-    if start_date is not None:
-        # 日期区间按 naive UTC 理解：下界取当日零点（左闭）
-        conds.append(Transaction.create_time >= datetime.combine(start_date, time.min))
-    if end_date is not None:
-        # 含 end_date 当天：上界取次日零点（右开），避免漏掉当日内任意时刻
-        conds.append(
-            Transaction.create_time
-            < datetime.combine(end_date + timedelta(days=1), time.min)
-        )
-
-    total = (
-        await db.execute(select(func.count()).select_from(Transaction).where(*conds))
-    ).scalar_one()
-
-    rows = (
-        await db.execute(
-            select(Transaction)
-            .where(*conds)
-            # 同一时刻的流水按 id 倒序兜底，保证翻页稳定
-            .order_by(Transaction.create_time.desc(), Transaction.transaction_id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
-    ).scalars()
-    return TransactionPageResponse(
-        items=list(rows), total=total, page=page, page_size=page_size
+    return await paginate_transactions(
+        db,
+        user_id=user_id,
+        type_=type_,
+        start_date=start_date,
+        end_date=end_date,
+        page=page,
+        page_size=page_size,
     )

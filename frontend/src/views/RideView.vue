@@ -7,6 +7,8 @@ import RidePanel from '../components/ride/RidePanel.vue'
 import { ridesApi } from '../api/rides'
 import { useSimStore } from '../stores/sim'
 import { loadAMap } from '../utils/amap'
+import { BIKE_STATUS_META, formatDistance, formatTime } from '../utils/format'
+import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
 
 // 地图骑行界面（工单 05）：左侧高德地图 + 右侧边栏（找车检索 / 骑行面板切换）。
 // 坐标全程 GCJ-02：高德定位原生即 GCJ-02，与后端车辆 / 轨迹坐标一致，无需转换。
@@ -71,22 +73,6 @@ const RADIUS_OPTIONS = [500, 1000, 2000]
 const radius = ref(1000)
 const searching = ref(false)
 const nearbyBikes = ref([])
-
-// 车辆状态四态 → 标签文案与配色（与后端 status 语义一致）
-const BIKES_STATUS_META = {
-  0: { label: '正常', tag: 'success' },
-  1: { label: '骑行中', tag: 'primary' },
-  2: { label: '故障', tag: 'warning' },
-  3: { label: '报废', tag: 'info' },
-}
-
-function formatDistance(m) {
-  return m < 1000 ? `${m} m` : `${(m / 1000).toFixed(2)} km`
-}
-
-function formatTime(t) {
-  return t ? String(t).replace('T', ' ').slice(0, 19) : '—'
-}
 
 async function searchNearby() {
   searching.value = true
@@ -165,9 +151,7 @@ const currentOrder = ref(null)
 const reportedPoints = ref(0)
 const trackPoints = ref([]) // [[x, y, "ts"], ...]，尾点即实时位置（与后端结构一致）
 
-// 上报节奏（ADR 0003）：默认每 5 秒一点，模拟模式 1 秒一点
-const REPORT_INTERVAL_MS = 5000
-const SIM_REPORT_INTERVAL_MS = 1000
+// 上报节奏常量见 utils/ride.js（与 RidePanel 展示文案共用一份）
 let reportTimer = null
 
 function naiveUtcText(date = new Date()) {
@@ -211,9 +195,13 @@ async function reportTrackPoint() {
   if (!pos) return
   try {
     const { data } = await ridesApi.reportTrack(order.order_id, pos[0], pos[1])
-    trackPoints.value.push([pos[0], pos[1], naiveUtcText()])
     reportedPoints.value = data.points
-    drawTrack()
+    // 只有服务端真正追加（appended）才延伸本地轨迹线：已满 2000 点上限后
+    // 服务端停止追加，本地线也要停，否则展示会超出服务端事实
+    if (data.appended) {
+      trackPoints.value.push([pos[0], pos[1], naiveUtcText()])
+      drawTrack()
+    }
   } catch {
     /* 单次上报失败已由拦截器弹错：不打断节奏，下个周期重试 */
   }
@@ -300,8 +288,8 @@ onBeforeUnmount(() => {
         <el-descriptions v-if="detail" :column="1" border>
           <el-descriptions-item label="车辆编号">#{{ detail.bike_id }}</el-descriptions-item>
           <el-descriptions-item label="状态">
-            <el-tag :type="BIKES_STATUS_META[detail.status]?.tag ?? 'info'" size="small">
-              {{ BIKES_STATUS_META[detail.status]?.label ?? '未知' }}
+            <el-tag :type="BIKE_STATUS_META[detail.status]?.tag ?? 'info'" size="small">
+              {{ BIKE_STATUS_META[detail.status]?.label ?? '未知' }}
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="位置">

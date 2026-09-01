@@ -165,8 +165,9 @@ async def report_track(
 
     # COALESCE 兼容 NULL 轨迹（开锁后首点）；jsonb_build_array 是多态函数，
     # 参数必须显式 cast 否则 asyncpg 无法推断类型；点数经 RETURNING 一次往返取回。
-    # 竞态兜底：与上方读取之间订单可能被并发结束（watchdog 自动锁车 / 手动关锁），
-    # UPDATE 不命中即无 RETURNING 行——按订单已结束拒绝而不是裸 500
+    # WHERE 同时复检 status=0 与点数上限：与上方读取之间订单可能被并发结束
+    # （watchdog 自动锁车 / 手动关锁）或已被并发上报填满，UPDATE 不命中即无
+    # RETURNING 行——回查订单状态区分两种拒绝而不是裸 500
     points = (
         await db.execute(
             text(
@@ -174,6 +175,7 @@ async def report_track(
                 " || jsonb_build_array(jsonb_build_array("
                 " CAST(:x AS DOUBLE PRECISION), CAST(:y AS DOUBLE PRECISION), CAST(:ts AS TEXT)))"
                 " WHERE order_id = :oid AND status = 0"
+                " AND jsonb_array_length(COALESCE(track, '[]'::jsonb)) < :cap"
                 " RETURNING jsonb_array_length(track)"
             ),
             {
@@ -181,10 +183,20 @@ async def report_track(
                 "y": req.y,
                 "ts": utcnow_naive().strftime(_TRACK_TS_FORMAT),
                 "oid": order_id,
+                "cap": _TRACK_MAX_POINTS,
             },
         )
     ).scalar_one_or_none()
     if points is None:
+        # 回查定原因：仍在进行中 = 并发上报恰好填满上限（按上限语义返回）；
+        # 否则订单刚被并发结算，按非进行中拒绝
+        status_now = (
+            await db.execute(
+                text("SELECT status FROM orders WHERE order_id = :oid"), {"oid": order_id}
+            )
+        ).scalar_one()
+        if status_now == 0:
+            return TrackReportResponse(points=_TRACK_MAX_POINTS, appended=False)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="订单不在进行中，无法上报轨迹"
         )

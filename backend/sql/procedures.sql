@@ -70,9 +70,10 @@ $$;
 
 -- 附近车辆检索：以 (p_x, p_y) 为圆心、p_radius_m 为半径（米），返回半径内全部
 -- 正常车辆（status=0 且坐标非空），按直线距离升序最多 50 辆。
--- 实现：经纬度 bounding box 粗过滤（东西向按圆心纬度换算米数）排除明显圈外的
--- 行，再按 haversine 精算（地球半径 6371000 米，与 initdb 直线距离同口径），
--- distance_m 四舍五入到整米。
+-- 实现：经纬度 bounding box 粗过滤排除明显圈外的行，再按 haversine 精算
+-- （地球半径 6371000 米，与 initdb 直线距离同口径），distance_m 四舍五入到整米。
+-- 东西向按赤道每度 111320 米放粗（不按圆心纬度 cos 收缩——收缩会把圆心极侧
+-- 边缘极近距离内的车误剔出包络集），框只多不少，精算兜底准确性。
 DROP FUNCTION IF EXISTS nearby_bikes(DOUBLE PRECISION, DOUBLE PRECISION, INTEGER);
 
 CREATE FUNCTION nearby_bikes(
@@ -103,10 +104,10 @@ AS $$
          WHERE b.status = 0
            AND b.current_x IS NOT NULL
            AND b.current_y IS NOT NULL
-           -- bounding box 预过滤：每度纬度约 111320 米，东西向按圆心纬度的
-           -- cos 收缩换算（只求 包络集，多留的行由 haversine 精算剔除）
+           -- bounding box 预过滤：每度纬度/经度均按赤道 111320 米放粗
+           -- （包络集宁可多留，多留的行由 haversine 精算剔除）
            AND abs(b.current_y - p_y) * 111320.0 <= p_radius_m
-           AND abs(b.current_x - p_x) * 111320.0 * cos(radians(p_y)) <= p_radius_m
+           AND abs(b.current_x - p_x) * 111320.0 <= p_radius_m
     )
     SELECT c.bike_id, c.current_x, c.current_y, round(c.dist)::INTEGER, c.total_rides
       FROM candidate c

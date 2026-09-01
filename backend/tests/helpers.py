@@ -1,7 +1,8 @@
-"""接缝测试共享辅助：注册 / 登录 / 请求头 / 直连测试库（工单 04 起多文件复用）。"""
+"""接缝测试共享辅助：注册 / 登录 / 管理员 / 造数 / 直连测试库（工单 04 起多文件复用）。"""
 
 import asyncio
 from collections.abc import Sequence
+from datetime import datetime
 
 import asyncpg
 from fastapi.testclient import TestClient
@@ -9,6 +10,9 @@ from fastapi.testclient import TestClient
 from bikems.config import postgres_dsn
 
 _DSN = postgres_dsn()
+
+# 造数固定时刻（naive UTC）：created_at 等非断言字段统一用，个别用例另传覆盖
+FIXED_TS = datetime(2026, 1, 1, 0, 0, 0)
 
 
 def register_user(
@@ -34,6 +38,39 @@ def login_user(
 def bearer_headers(token: str) -> dict[str, str]:
     """带 Bearer 登录态的请求头。"""
     return {"Authorization": f"Bearer {token}"}
+
+
+def make_admin(client: TestClient, username: str = "boss") -> tuple[int, str]:
+    """注册普通用户后直连升 role=1 再登录，返回 (user_id, token)。
+
+    管理员无注册入口（README 身份认证），走真实注册流程保证 pwd_changed_at 等
+    口径与生产一致；role 提升不经 API（系统不提供该接口）。
+    """
+    body = register_user(client, username)
+    db_execute("UPDATE users SET role = 1 WHERE user_id = $1", body["user_id"])
+    return body["user_id"], login_user(client, username)
+
+
+def insert_bike(
+    status: int = 0,
+    x: float | None = None,
+    y: float | None = None,
+    total_rides: int = 0,
+    last_maintenance: datetime | None = None,
+    created_at: datetime | None = None,
+) -> int:
+    """直插一辆车并返回 bike_id（status 四态语义同 bikes 表；坐标缺省 NULL）。"""
+    return db_fetch(
+        "INSERT INTO bikes (status, current_x, current_y, total_rides,"
+        " last_maintenance, created_at)"
+        " VALUES ($1, $2, $3, $4, $5, $6) RETURNING bike_id",
+        status,
+        x,
+        y,
+        total_rides,
+        last_maintenance,
+        created_at or FIXED_TS,
+    )[0]["bike_id"]
 
 
 def db_execute(query: str, *args) -> None:

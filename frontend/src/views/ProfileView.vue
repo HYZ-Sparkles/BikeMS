@@ -7,14 +7,13 @@ import AppHeader from '../components/AppHeader.vue'
 import { authApi } from '../api/auth'
 import { usersApi } from '../api/users'
 import { useUserStore } from '../stores/user'
+import { TX_TYPE_META, formatTime } from '../utils/format'
 import { confirmRule, passwordRules } from '../utils/validation'
 
 const user = useUserStore()
 const router = useRouter()
 
 const profile = computed(() => user.profile)
-const formatTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
-
 async function refreshProfile() {
   // 个人信息卡数据以服务端为准刷新
   const { data } = await authApi.profile()
@@ -115,12 +114,6 @@ const txPage = ref(1)
 const txPageSize = ref(10)
 const txType = ref(null) // null / '' 为全部，0 充值，1 消费
 const txRange = ref([]) // [开始日期, 结束日期]，value-format YYYY-MM-DD
-
-// 类型 → 标签文案与 tag 配色（列表与筛选共用一份口径）
-const TX_TYPE_META = {
-  0: { label: '充值', tag: 'success' },
-  1: { label: '消费', tag: 'warning' },
-}
 
 async function loadTransactions() {
   txLoading.value = true

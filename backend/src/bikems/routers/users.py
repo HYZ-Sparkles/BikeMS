@@ -21,6 +21,50 @@ from bikems.timeutil import utcnow_naive
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+async def paginate_transactions(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    type_: int | None,
+    start_date: date | None,
+    end_date: date | None,
+    page: int,
+    page_size: int,
+) -> TransactionPageResponse:
+    """交易流水分页查询（「我的流水」与管理员对账共用同一口径）。
+
+    固定时间倒序、同刻按 id 倒序兜底；type / 日期区间筛选；日期按 naive UTC
+    理解：下界当日零点（左闭）、上界次日零点（右开，含 end_date 当天全天）。
+    """
+    conds = [Transaction.user_id == user_id]
+    if type_ is not None:
+        conds.append(Transaction.type == type_)
+    if start_date is not None:
+        conds.append(Transaction.create_time >= datetime.combine(start_date, time.min))
+    if end_date is not None:
+        conds.append(
+            Transaction.create_time
+            < datetime.combine(end_date + timedelta(days=1), time.min)
+        )
+
+    total = (
+        await db.execute(select(func.count()).select_from(Transaction).where(*conds))
+    ).scalar_one()
+
+    rows = (
+        await db.execute(
+            select(Transaction)
+            .where(*conds)
+            .order_by(Transaction.create_time.desc(), Transaction.transaction_id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars()
+    return TransactionPageResponse(
+        items=list(rows), total=total, page=page, page_size=page_size
+    )
+
+
 @router.post("/me/recharge", response_model=UserPublic)
 async def recharge(
     req: RechargeRequest,
@@ -61,33 +105,12 @@ async def my_transactions(
     end_date: date | None = Query(default=None, description="结束日期（含）"),
 ) -> TransactionPageResponse:
     """我的交易流水：时间倒序分页，支持类型与日期区间筛选（只看自己）。"""
-    conds = [Transaction.user_id == user.user_id]
-    if type_ is not None:
-        conds.append(Transaction.type == type_)
-    if start_date is not None:
-        # 日期区间按 naive UTC 理解：下界取当日零点（左闭）
-        conds.append(Transaction.create_time >= datetime.combine(start_date, time.min))
-    if end_date is not None:
-        # 含 end_date 当天：上界取次日零点（右开），避免漏掉当日内任意时刻
-        conds.append(
-            Transaction.create_time
-            < datetime.combine(end_date + timedelta(days=1), time.min)
-        )
-
-    total = (
-        await db.execute(select(func.count()).select_from(Transaction).where(*conds))
-    ).scalar_one()
-
-    rows = (
-        await db.execute(
-            select(Transaction)
-            .where(*conds)
-            # 同一时刻的流水按 id 倒序兜底，保证翻页稳定
-            .order_by(Transaction.create_time.desc(), Transaction.transaction_id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
-    ).scalars()
-    return TransactionPageResponse(
-        items=list(rows), total=total, page=page, page_size=page_size
+    return await paginate_transactions(
+        db,
+        user_id=user.user_id,
+        type_=type_,
+        start_date=start_date,
+        end_date=end_date,
+        page=page,
+        page_size=page_size,
     )

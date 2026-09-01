@@ -13,7 +13,7 @@ import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
-from helpers import bearer_headers, db_execute, db_fetch, login_user, register_user
+from helpers import bearer_headers, db_execute, db_fetch, insert_bike, login_user, register_user
 
 _CENTER_X, _CENTER_Y = 121.481, 31.236
 _M_PER_DEG_LAT = 111320.0
@@ -41,15 +41,8 @@ def _setup_user(
 
 
 def _insert_bike(status: int = 0, x: float | None = _CENTER_X, y: float | None = _CENTER_Y) -> int:
-    """直插一辆车，返回 bike_id（默认正常车、停在中心点）。"""
-    return db_fetch(
-        "INSERT INTO bikes (status, current_x, current_y, total_rides, created_at)"
-        " VALUES ($1, $2, $3, 0, $4) RETURNING bike_id",
-        status,
-        x,
-        y,
-        datetime(2026, 1, 1),
-    )[0]["bike_id"]
+    """直插一辆车，返回 bike_id（默认正常车、停在中心点——本文件多数用例的假设）。"""
+    return insert_bike(status=status, x=x, y=y, created_at=datetime(2026, 1, 1))
 
 
 def _nearby(client: TestClient, token: str, radius_m: int | None = None) -> list[dict]:
