@@ -1,64 +1,36 @@
 [project]
 name = "bikems"
 version = "0.1.0"
-description = "共享单车数据库管理系统"
+description = "项目后端代码"
 readme = "README.md"
+authors = [
+    { name = "霍宇哲", email = "2452214@tongji.edu.cn" }
+]
 requires-python = ">=3.13"
 dependencies = [
-    "fastapi[standard]>=0.115.0",
-    "sqlmodel>=0.0.22",
-    "asyncpg>=0.30.0",
-    "python-jose[cryptography]>=3.3.0",
-    "bcrypt>=4.2.0",
-    "pydantic-settings>=2.6.0",
-    "uvicorn[standard]>=0.32.0",
-    "loguru>=0.7.2",
+    "asyncpg>=0.31.0",
+    "bcrypt>=5.0.0",
+    "fastapi>=0.141.1",
+    "loguru>=0.7.3",
+    "pydantic-settings>=2.15.0",
+    "python-jose[cryptography]>=3.5.0",
+    "sqlmodel>=0.0.42",
+    "uvicorn[standard]>=0.52.4",
 ]
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
 
 [dependency-groups]
 dev = [
-    "mypy>=2.1.0",
-    "pytest>=9.0.3",
-    "pytest-asyncio>=0.24.0",
-    "httpx>=0.27.0",
-    "ruff>=0.15.13",
+    "httpx>=0.28.1",
+    "pytest>=9.1.1",
 ]
 
-[tool.ruff]
-line-length = 100
-target-version = "py313"
-extend-exclude = [".venv", "logs"]
-
-[tool.ruff.lint]
-select = [
-    "E",   # pycodestyle
-    "W",   # pycodestyle warnings
-    "F",   # pyflakes
-    "I",   # isort
-    "B",   # bugbear
-    "UP",  # pyupgrade
-    "N",   # pep8-naming
-    "SIM", # simplify
-]
-ignore = [
-    "E501",   # 行长度（ruff format 会处理）
-    "B008",   # 函数调用出现在默认参数（FastAPI Depends 常用）
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B011"]   # 测试里允许 assert False
-
-[tool.ruff.format]
-quote-style = "double"
-indent-style = "space"
-
-[tool.mypy]
-python_version = "3.13"
-strict = false
-plugins = ["pydantic.mypy"]
-ignore_missing_imports = true
-disallow_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-no_implicit_optional = true
-check_untyped_defs = true
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -2,3 +2,5 @@ helper/
 data/
 
 .venv/
+.env
+logs/
