@@ -10,6 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import DECIMAL, Column, SmallInteger
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from bikems.timeutil import utcnow_naive
@@ -29,3 +30,52 @@ class User(SQLModel, table=True):
     pwd_changed_at: datetime = Field(default_factory=utcnow_naive, nullable=False)
     created_at: datetime = Field(default_factory=utcnow_naive, nullable=False)
     last_login: datetime | None = Field(default=None)
+
+
+class Bike(SQLModel, table=True):
+    """车辆表（状态四态：0 正常 / 1 骑行中 / 2 故障 / 3 报废）。"""
+
+    __tablename__ = "bikes"
+
+    bike_id: int | None = Field(default=None, primary_key=True)
+    status: int = Field(default=0, sa_column=Column(SmallInteger, nullable=False))
+    current_x: float | None = Field(default=None)
+    current_y: float | None = Field(default=None)
+    total_rides: int = Field(default=0, nullable=False)
+    last_maintenance: datetime | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utcnow_naive, nullable=False)
+
+
+class Order(SQLModel, table=True):
+    """订单表（状态三态：0 进行中 / 1 已完成 / 2 异常/待支付，ADR 0004）。"""
+
+    __tablename__ = "orders"
+
+    order_id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.user_id", nullable=False)
+    bike_id: int = Field(foreign_key="bikes.bike_id", nullable=False)
+    status: int = Field(default=0, sa_column=Column(SmallInteger, nullable=False))
+    start_time: datetime = Field(nullable=False)
+    start_location_x: float = Field(nullable=False)
+    start_location_y: float = Field(nullable=False)
+    end_time: datetime | None = Field(default=None)
+    end_location_x: float | None = Field(default=None)
+    end_location_y: float | None = Field(default=None)
+    # track 承载轨迹与实时位置（历史订单一律 NULL，ADR 0003）
+    track: dict | None = Field(default=None, sa_column=Column(JSONB))
+    # distance 为结算产物（米，ADR 0005）
+    distance: int | None = Field(default=None)
+
+
+class Transaction(SQLModel, table=True):
+    """交易流水（type 0 充值 / 1 消费；amount 正充值负消费）。"""
+
+    __tablename__ = "transactions"
+
+    transaction_id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.user_id", nullable=False)
+    type: int = Field(sa_column=Column(SmallInteger, nullable=False))
+    amount: Decimal = Field(sa_column=Column(DECIMAL(10, 2), nullable=False))
+    # 消费流水关联的订单；充值为 NULL
+    related_id: int | None = Field(default=None, foreign_key="orders.order_id")
+    create_time: datetime = Field(default_factory=utcnow_naive, nullable=False)

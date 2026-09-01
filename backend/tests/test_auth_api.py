@@ -4,23 +4,7 @@ from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
-
-def _register(client: TestClient, username: str = "alice", password: str = "secret123") -> dict:
-    return client.post(
-        "/api/v1/auth/register", json={"username": username, "password": password}
-    ).json()
-
-
-def _login(client: TestClient, username: str = "alice", password: str = "secret123") -> str:
-    resp = client.post(
-        "/api/v1/auth/login", json={"username": username, "password": password}
-    )
-    assert resp.status_code == 200
-    return resp.json()["access_token"]
-
-
-def _bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
+from helpers import bearer_headers, login_user, register_user
 
 
 def test_register_login_profile_roundtrip(client: TestClient) -> None:
@@ -35,10 +19,10 @@ def test_register_login_profile_roundtrip(client: TestClient) -> None:
     assert body["credit"] == 100
     assert Decimal(body["balance"]) == 0  # 金额经 JSON 序列化为字符串
 
-    token = _login(client)
+    token = login_user(client)
     assert token
 
-    resp = client.get("/api/v1/auth/profile", headers=_bearer(token))
+    resp = client.get("/api/v1/auth/profile", headers=bearer_headers(token))
     assert resp.status_code == 200
     profile = resp.json()
     assert profile["username"] == "alice"
@@ -47,7 +31,7 @@ def test_register_login_profile_roundtrip(client: TestClient) -> None:
 
 def test_register_duplicate_username_rejected(client: TestClient) -> None:
     """用户名全局唯一：重复注册返回 409。"""
-    _register(client, "alice")
+    register_user(client, "alice")
     resp = client.post(
         "/api/v1/auth/register", json={"username": "alice", "password": "secret123"}
     )
@@ -68,7 +52,7 @@ def test_register_validation_rejected(client: TestClient) -> None:
 
 def test_login_wrong_password_rejected(client: TestClient) -> None:
     """密码错误返回 401。"""
-    _register(client, "alice")
+    register_user(client, "alice")
     resp = client.post(
         "/api/v1/auth/login", json={"username": "alice", "password": "wrongpass"}
     )
@@ -80,24 +64,24 @@ def test_profile_requires_valid_login_state(client: TestClient) -> None:
     resp = client.get("/api/v1/auth/profile")
     assert resp.status_code == 401
 
-    resp = client.get("/api/v1/auth/profile", headers=_bearer("not-a-jwt"))
+    resp = client.get("/api/v1/auth/profile", headers=bearer_headers("not-a-jwt"))
     assert resp.status_code == 401
 
 
 def test_change_password_revokes_old_login_state(client: TestClient) -> None:
     """改密成功后旧登录态立即失效，新密码可重新登录（ADR 0007）。"""
-    _register(client, "alice", "secret123")
-    old_token = _login(client, "alice", "secret123")
+    register_user(client, "alice", "secret123")
+    old_token = login_user(client, "alice", "secret123")
 
     resp = client.post(
         "/api/v1/auth/change-password",
-        headers=_bearer(old_token),
+        headers=bearer_headers(old_token),
         json={"old_password": "secret123", "new_password": "newsecret456"},
     )
     assert resp.status_code == 204
 
     # 旧登录态立即失效
-    resp = client.get("/api/v1/auth/profile", headers=_bearer(old_token))
+    resp = client.get("/api/v1/auth/profile", headers=bearer_headers(old_token))
     assert resp.status_code == 401
 
     # 旧密码不能再登录；新密码登录后登录态可用
@@ -106,22 +90,22 @@ def test_change_password_revokes_old_login_state(client: TestClient) -> None:
     )
     assert resp.status_code == 401
 
-    new_token = _login(client, "alice", "newsecret456")
-    resp = client.get("/api/v1/auth/profile", headers=_bearer(new_token))
+    new_token = login_user(client, "alice", "newsecret456")
+    resp = client.get("/api/v1/auth/profile", headers=bearer_headers(new_token))
     assert resp.status_code == 200
 
 
 def test_change_password_wrong_old_password_rejected(client: TestClient) -> None:
     """原密码错误返回 400，且当前登录态不受影响。"""
-    _register(client, "alice", "secret123")
-    token = _login(client, "alice", "secret123")
+    register_user(client, "alice", "secret123")
+    token = login_user(client, "alice", "secret123")
 
     resp = client.post(
         "/api/v1/auth/change-password",
-        headers=_bearer(token),
+        headers=bearer_headers(token),
         json={"old_password": "wrongold1", "new_password": "newsecret456"},
     )
     assert resp.status_code == 400
 
-    resp = client.get("/api/v1/auth/profile", headers=_bearer(token))
+    resp = client.get("/api/v1/auth/profile", headers=bearer_headers(token))
     assert resp.status_code == 200

@@ -31,3 +31,8 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """全局唯一 Settings 实例（lru_cache 保证）。"""
     return Settings()
+
+
+def postgres_dsn() -> str:
+    """asyncpg 裸连接 DSN（剥掉 SQLAlchemy 驱动前缀）；直连测试 / 运维脚本用。"""
+    return get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
