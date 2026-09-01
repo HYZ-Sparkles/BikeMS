@@ -79,3 +79,23 @@ class Transaction(SQLModel, table=True):
     # 消费流水关联的订单；充值为 NULL
     related_id: int | None = Field(default=None, foreign_key="orders.order_id")
     create_time: datetime = Field(default_factory=utcnow_naive, nullable=False)
+
+
+class Fault(SQLModel, table=True):
+    """故障报修（fault_type 0 刹车 / 1 轮胎 / 2 车锁 / 3 其他；status 0 待处理 / 1 已处理）。
+
+    工单 11 只立表承载统计（待处理报修数），业务流与触发器在工单 08 充实。
+    user_id 对用户 SET NULL：用户删除后保留故障历史。
+    """
+
+    __tablename__ = "faults"
+
+    fault_id: int | None = Field(default=None, primary_key=True)
+    bike_id: int = Field(foreign_key="bikes.bike_id", nullable=False)
+    user_id: int | None = Field(default=None, foreign_key="users.user_id")
+    fault_type: int = Field(sa_column=Column(SmallInteger, nullable=False))
+    description: str | None = Field(default=None, max_length=500)
+    status: int = Field(default=0, sa_column=Column(SmallInteger, nullable=False))
+    # 报修 / 处理时刻由业务写入方显式给定，不给默认值
+    create_time: datetime = Field(nullable=False)
+    handled_time: datetime | None = Field(default=None)

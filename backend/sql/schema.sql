@@ -90,3 +90,20 @@ CREATE TABLE app_state (
     id       SMALLINT PRIMARY KEY CHECK (id = 1),
     sim_mode BOOLEAN  NOT NULL DEFAULT FALSE
 );
+
+-- 故障报修（工单 11 立表，业务流与触发器在工单 08）：fault_type 0 刹车 /
+-- 1 轮胎 / 2 车锁 / 3 其他；status 0 待处理 / 1 已处理。
+-- user_id 对用户 SET NULL：用户删除后保留故障历史；车辆删除则级联清理。
+-- 时间列仍由应用层写 naive UTC（见 bikems/timeutil.py）
+CREATE TABLE faults (
+    fault_id     BIGSERIAL     PRIMARY KEY,
+    bike_id      BIGINT        NOT NULL REFERENCES bikes (bike_id) ON DELETE CASCADE,
+    user_id      BIGINT        NULL REFERENCES users (user_id) ON DELETE SET NULL,
+    fault_type   SMALLINT      NOT NULL CHECK (fault_type BETWEEN 0 AND 3),
+    description  VARCHAR(500)  NULL,
+    status       SMALLINT      NOT NULL DEFAULT 0 CHECK (status IN (0, 1)),
+    create_time  TIMESTAMP     NOT NULL,
+    handled_time TIMESTAMP     NULL
+);
+
+CREATE INDEX idx_faults_status ON faults (status);

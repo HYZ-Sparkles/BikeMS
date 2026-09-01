@@ -19,7 +19,7 @@ _DSN = postgres_dsn()
 
 # 每测清空的业务表（随工单充实）；app_config / app_state 是配置不是业务数据，
 # 不 TRUNCATE 而是重放种子复位（改刻度 / 删行测回退的用例由此互不污染）
-_TRUNCATE_TABLES = ("users", "bikes", "orders", "transactions")
+_TRUNCATE_TABLES = ("users", "bikes", "orders", "transactions", "faults")
 
 
 def _run(coro) -> None:
