@@ -139,17 +139,19 @@ def test_import_pipeline_invariants_and_idempotency() -> None:
             max_user = await one("SELECT MAX(user_id) FROM users")
             max_order = await one("SELECT MAX(order_id) FROM orders")
             probe_time = datetime(2026, 1, 1)
+            # 探针用户带余额直插订单：工单 05 起开锁五项校验触发器对 orders 直插
+            # 生效，余额 >= 1 元、信用分默认 100、正常车（MIN(bike_id) 派生车）
+            # 才放行——顺带回归了触发器在导入回归库中处于启用状态
             probe_user = await conn.fetchval(
-                "INSERT INTO users (username, password, pwd_changed_at, created_at)"
-                " VALUES ('probe_seq', 'x', $1, $1) RETURNING user_id",
+                "INSERT INTO users (username, password, balance, pwd_changed_at, created_at)"
+                " VALUES ('probe_seq', 'x', 10.00, $1, $1) RETURNING user_id",
                 probe_time,
             )
-            admin_uid = await conn.fetchval("SELECT user_id FROM users WHERE username = 'admin'")
             probe_bike = await conn.fetchval("SELECT MIN(bike_id) FROM bikes")
             probe_order = await conn.fetchval(
                 "INSERT INTO orders (user_id, bike_id, start_time, start_location_x, start_location_y)"
                 " VALUES ($1, $2, $3, 121.5, 31.3) RETURNING order_id",
-                admin_uid,
+                probe_user,
                 probe_bike,
                 probe_time,
             )

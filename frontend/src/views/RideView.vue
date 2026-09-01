@@ -1,5 +1,262 @@
 <script setup>
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+
 import AppHeader from '../components/AppHeader.vue'
+import RidePanel from '../components/ride/RidePanel.vue'
+import { ridesApi } from '../api/rides'
+import { useSimStore } from '../stores/sim'
+import { loadAMap } from '../utils/amap'
+
+// 地图骑行界面（工单 05）：左侧高德地图 + 右侧边栏（找车检索 / 骑行面板切换）。
+// 坐标全程 GCJ-02：高德定位原生即 GCJ-02，与后端车辆 / 轨迹坐标一致，无需转换。
+const sim = useSimStore()
+
+// ============================================================
+// 地图与定位
+// ============================================================
+const SHANGHAI_CENTER = [121.481, 31.236] // 定位失败时的兜底视野
+const mapEl = ref(null)
+let AMap = null
+let map = null
+let geolocation = null
+let meMarker = null
+let bikeMarkers = []
+let trackPolyline = null
+let lastPosition = null // 最近已知位置（GCJ-02 [lng, lat]）
+
+async function initMap() {
+  AMap = await loadAMap(['AMap.Geolocation', 'AMap.Scale'])
+  map = new AMap.Map(mapEl.value, { zoom: 15, center: SHANGHAI_CENTER, viewMode: '2D' })
+  map.addControl(new AMap.Scale())
+  geolocation = new AMap.Geolocation({ enableHighAccuracy: true, timeout: 8000 })
+  locate()
+}
+
+function locate() {
+  geolocation.getCurrentPosition((status, result) => {
+    if (status !== 'complete' || !result.position) return // 定位失败保留默认视野
+    lastPosition = [result.position.lng, result.position.lat]
+    map.setCenter(lastPosition)
+    if (!meMarker) {
+      meMarker = new AMap.Marker({ position: lastPosition, title: '当前位置', anchor: 'center' })
+      map.add(meMarker)
+    } else {
+      meMarker.setPosition(lastPosition)
+    }
+  })
+}
+
+// 取「最新位置」：Geolocation 实测优先，拿不到（超时 / 拒绝授权）回退最近已知
+// 位置——骑行上报不因单次定位失败而断流
+function currentPosition() {
+  return new Promise((resolve) => {
+    if (!geolocation) {
+      resolve(lastPosition)
+      return
+    }
+    geolocation.getCurrentPosition((status, result) => {
+      if (status === 'complete' && result.position) {
+        lastPosition = [result.position.lng, result.position.lat]
+      }
+      resolve(lastPosition)
+    })
+  })
+}
+
+// ============================================================
+// 找车：半径检索 → 列表 → 车辆详情弹窗 → 发起骑行
+// ============================================================
+const RADIUS_OPTIONS = [500, 1000, 2000]
+const radius = ref(1000)
+const searching = ref(false)
+const nearbyBikes = ref([])
+
+// 车辆状态四态 → 标签文案与配色（与后端 status 语义一致）
+const BIKES_STATUS_META = {
+  0: { label: '正常', tag: 'success' },
+  1: { label: '骑行中', tag: 'primary' },
+  2: { label: '故障', tag: 'warning' },
+  3: { label: '报废', tag: 'info' },
+}
+
+function formatDistance(m) {
+  return m < 1000 ? `${m} m` : `${(m / 1000).toFixed(2)} km`
+}
+
+function formatTime(t) {
+  return t ? String(t).replace('T', ' ').slice(0, 19) : '—'
+}
+
+async function searchNearby() {
+  searching.value = true
+  try {
+    const pos = await currentPosition()
+    if (!pos) {
+      ElMessage.warning('尚未获取到当前位置，请稍后重试')
+      return
+    }
+    const { data } = await ridesApi.nearby(pos[0], pos[1], radius.value)
+    nearbyBikes.value = data
+    drawBikeMarkers(data)
+    if (data.length === 0) ElMessage.info('附近没有可用车辆')
+  } finally {
+    searching.value = false
+  }
+}
+
+function drawBikeMarkers(bikes) {
+  clearBikeMarkers()
+  bikeMarkers = bikes.map((bike) => {
+    const marker = new AMap.Marker({
+      position: [bike.x, bike.y],
+      anchor: 'center',
+      // 内联样式：地图容器不受 scoped 样式作用
+      content: `<div style="min-width:20px;padding:0 6px;height:20px;line-height:20px;text-align:center;background:#409eff;color:#fff;border-radius:10px;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.3);">#${bike.bike_id}</div>`,
+    })
+    marker.on('click', () => openDetail(bike))
+    return marker
+  })
+  map.add(bikeMarkers)
+}
+
+function clearBikeMarkers() {
+  if (bikeMarkers.length > 0) map.remove(bikeMarkers)
+  bikeMarkers = []
+}
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref(null)
+
+async function openDetail(bike) {
+  // 点列表项 / 地图标记：地图聚焦 + 拉取车辆详情弹窗
+  map.setZoomAndCenter(17, [bike.x, bike.y])
+  detail.value = null
+  detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const { data } = await ridesApi.detail(bike.bike_id)
+    detail.value = data
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+async function onUnlock() {
+  if (!detail.value) return
+  const pos = await currentPosition()
+  if (!pos) {
+    ElMessage.warning('尚未获取到当前位置，无法开锁')
+    return
+  }
+  // 失败由 request 拦截器统一弹出后端具体原因（如「余额不足 1 元」）
+  const { data } = await ridesApi.unlock(detail.value.bike_id, pos[0], pos[1])
+  detailVisible.value = false
+  clearBikeMarkers()
+  nearbyBikes.value = []
+  enterRiding(data)
+}
+
+// ============================================================
+// 骑行：面板 + 轨迹周期上报 + 轨迹线
+// ============================================================
+const currentOrder = ref(null)
+const reportedPoints = ref(0)
+const trackPoints = ref([]) // [[x, y, "ts"], ...]，尾点即实时位置（与后端结构一致）
+
+// 上报节奏（ADR 0003）：默认每 5 秒一点，模拟模式 1 秒一点
+const REPORT_INTERVAL_MS = 5000
+const SIM_REPORT_INTERVAL_MS = 1000
+let reportTimer = null
+
+function naiveUtcText(date = new Date()) {
+  // 与后端轨迹时间格式一致：naive UTC 的 %Y-%m-%dT%H:%M:%S
+  return date.toISOString().slice(0, 19)
+}
+
+function enterRiding(order) {
+  currentOrder.value = order
+  trackPoints.value = Array.isArray(order.track) ? [...order.track] : []
+  reportedPoints.value = trackPoints.value.length
+  drawTrack()
+  startReportTimer()
+}
+
+function startReportTimer() {
+  stopReportTimer()
+  const interval = sim.simMode ? SIM_REPORT_INTERVAL_MS : REPORT_INTERVAL_MS
+  reportTimer = setInterval(reportTrackPoint, interval)
+}
+
+function stopReportTimer() {
+  if (reportTimer) {
+    clearInterval(reportTimer)
+    reportTimer = null
+  }
+}
+
+// 骑行中切换全局模拟模式：按新节奏重排上报定时器
+watch(
+  () => sim.simMode,
+  () => {
+    if (currentOrder.value) startReportTimer()
+  },
+)
+
+async function reportTrackPoint() {
+  const order = currentOrder.value
+  if (!order || !map) return
+  const pos = await currentPosition()
+  if (!pos) return
+  try {
+    const { data } = await ridesApi.reportTrack(order.order_id, pos[0], pos[1])
+    trackPoints.value.push([pos[0], pos[1], naiveUtcText()])
+    reportedPoints.value = data.points
+    drawTrack()
+  } catch {
+    /* 单次上报失败已由拦截器弹错：不打断节奏，下个周期重试 */
+  }
+}
+
+function drawTrack() {
+  if (!map || trackPoints.value.length === 0) return
+  const path = trackPoints.value.map((p) => [p[0], p[1]])
+  if (!trackPolyline) {
+    trackPolyline = new AMap.Polyline({
+      path,
+      strokeColor: '#409eff',
+      strokeWeight: 6,
+      strokeOpacity: 0.9,
+      showDir: true,
+    })
+    map.add(trackPolyline)
+  } else {
+    trackPolyline.setPath(path)
+  }
+}
+
+// ============================================================
+// 生命周期：挂载（先地图后恢复） / 卸载清理
+// ============================================================
+onMounted(async () => {
+  await initMap()
+  // 重进恢复：有进行中订单则直接回到骑行面板，时长 / 费用按 start_time 续算
+  try {
+    const { data } = await ridesApi.currentOrder()
+    if (data) enterRiding(data)
+  } catch {
+    /* 拦截器已弹错：保持找车面板 */
+  }
+})
+
+onBeforeUnmount(() => {
+  stopReportTimer()
+  if (map) {
+    map.destroy()
+    map = null
+  }
+})
 </script>
 
 <template>
@@ -8,8 +265,68 @@ import AppHeader from '../components/AppHeader.vue'
   <el-container class="page" direction="vertical">
     <AppHeader />
     <el-main class="main">
-      <el-empty description="地图骑行界面 —— 将在工单 05（附近检索与开锁）中实现" />
+      <div ref="mapEl" class="map"></div>
+      <div class="sidebar">
+        <RidePanel v-if="currentOrder" :order="currentOrder" :points="reportedPoints" />
+        <template v-else>
+          <div class="panel-title">附近车辆</div>
+          <div class="search-row">
+            <el-select v-model="radius" style="width: 110px" @change="nearbyBikes = []">
+              <el-option v-for="r in RADIUS_OPTIONS" :key="r" :label="`${r} 米`" :value="r" />
+            </el-select>
+            <el-button type="primary" :loading="searching" @click="searchNearby">
+              检索附近车辆
+            </el-button>
+          </div>
+          <el-empty
+            v-if="nearbyBikes.length === 0"
+            description="暂无检索结果"
+            :image-size="80"
+          />
+          <ul v-else class="bike-list">
+            <li v-for="bike in nearbyBikes" :key="bike.bike_id" @click="openDetail(bike)">
+              <span class="bike-id">#{{ bike.bike_id }}</span>
+              <span class="bike-dist">{{ formatDistance(bike.distance_m) }}</span>
+              <span class="bike-rides">已骑 {{ bike.total_rides }} 次</span>
+            </li>
+          </ul>
+        </template>
+      </div>
     </el-main>
+
+    <!-- 车辆详情弹窗 -->
+    <el-dialog v-model="detailVisible" title="车辆详情" width="420px">
+      <div v-loading="detailLoading" class="detail-body">
+        <el-descriptions v-if="detail" :column="1" border>
+          <el-descriptions-item label="车辆编号">#{{ detail.bike_id }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="BIKES_STATUS_META[detail.status]?.tag ?? 'info'" size="small">
+              {{ BIKES_STATUS_META[detail.status]?.label ?? '未知' }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="位置">
+            {{ detail.current_x?.toFixed(6) }}, {{ detail.current_y?.toFixed(6) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="总骑行次数">{{ detail.total_rides }}</el-descriptions-item>
+          <el-descriptions-item label="最后维护时间">
+            {{ formatTime(detail.last_maintenance) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="录入时间">
+            {{ formatTime(detail.created_at) }}
+          </el-descriptions-item>
+        </el-descriptions>
+      </div>
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+        <el-button
+          type="primary"
+          :disabled="!detail || detail.status !== 0"
+          @click="onUnlock"
+        >
+          发起骑行
+        </el-button>
+      </template>
+    </el-dialog>
   </el-container>
 </template>
 
@@ -19,7 +336,63 @@ import AppHeader from '../components/AppHeader.vue'
 }
 .main {
   display: flex;
+  padding: 0;
+  overflow: hidden; /* 地图充满主区域，不出现滚动条 */
+}
+.map {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+.sidebar {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 340px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 16px;
+  border-left: 1px solid var(--el-border-color-light);
+  background: #fff;
+}
+.panel-title {
+  margin-bottom: 12px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.search-row {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.bike-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bike-list li {
+  display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 12px;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  cursor: pointer;
+}
+.bike-list li:hover {
+  background: var(--el-fill-color-light);
+}
+.bike-id {
+  font-weight: 700;
+  color: var(--el-color-primary);
+}
+.bike-dist {
+  flex: 1;
+  color: var(--el-text-color-primary);
+}
+.bike-rides {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.detail-body {
+  min-height: 80px;
 }
 </style>

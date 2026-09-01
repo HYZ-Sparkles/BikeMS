@@ -1,0 +1,127 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+
+import { useSimStore } from '../../stores/sim'
+
+// 骑行面板（工单 05）：已骑时长 / 本地费用估算 / 轨迹上报状态。
+// 「结束骑行」按钮由工单 06 接入（底部留位）；模拟移动控件由工单 10 接入。
+const props = defineProps({
+  // 进行中订单（开锁返回体或 GET /orders/me/current）：start_time / order_id 等
+  order: { type: Object, required: true },
+  // 已上报轨迹点数
+  points: { type: Number, default: 0 },
+})
+
+const sim = useSimStore()
+
+// 服务端时间是 naive UTC：补 Z 按 UTC 解析，避免被浏览器当作本地时区
+function parseNaiveUtc(text) {
+  return new Date(text.endsWith('Z') ? text : `${text}Z`)
+}
+
+// 时长每秒跳动
+const now = ref(Date.now())
+let tickTimer = null
+onMounted(() => {
+  tickTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+})
+onBeforeUnmount(() => clearInterval(tickTimer))
+
+const elapsedSeconds = computed(() => {
+  const started = parseNaiveUtc(props.order.start_time)
+  return Math.max(0, Math.floor((now.value - started.getTime()) / 1000))
+})
+
+function formatDuration(totalSeconds) {
+  const h = Math.floor(totalSeconds / 3600)
+  const m = Math.floor((totalSeconds % 3600) / 60)
+  const s = totalSeconds % 60
+  const two = (n) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`
+}
+
+// 本地费用估算（与后端计费规则一致）：时长 <= 免费时长 → 免费；
+// 否则 ceil(时长秒 / 计费单位秒) × 1 元（单价 1 元/计费单位是代码字面量）
+const fee = computed(() => {
+  const { free_duration, billing_unit } = sim.scales
+  if (elapsedSeconds.value <= free_duration) return null
+  return Math.ceil(elapsedSeconds.value / billing_unit) * 1
+})
+
+// 上报节奏（ADR 0003）：默认每 5 秒一点，模拟模式 1 秒一点
+const reportIntervalText = computed(() => (sim.simMode ? '每 1 秒' : '每 5 秒'))
+</script>
+
+<template>
+  <div class="ride-panel">
+    <div class="title-row">
+      <span class="title">骑行中</span>
+      <el-tag type="success" size="small">订单 #{{ order.order_id }}</el-tag>
+    </div>
+    <div class="metrics">
+      <div class="metric">
+        <span class="label">已骑时长</span>
+        <span class="value">{{ formatDuration(elapsedSeconds) }}</span>
+      </div>
+      <div class="metric">
+        <span class="label">当前费用（估算）</span>
+        <span class="value">{{ fee === null ? '免费' : `${fee} 元` }}</span>
+      </div>
+      <div class="metric">
+        <span class="label">轨迹点数</span>
+        <span class="value">{{ points }}</span>
+      </div>
+    </div>
+    <div class="hint">轨迹{{ reportIntervalText }}上报一点，上限 2000 点后停止追加。</div>
+    <!-- 工单 06：结束骑行按钮接入位（布局预留） -->
+    <div class="end-slot"></div>
+  </div>
+</template>
+
+<style scoped>
+.ride-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--el-color-success);
+}
+.metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.metric {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.label {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.value {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.end-slot {
+  min-height: 48px; /* 工单 06：结束骑行按钮位 */
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+</style>

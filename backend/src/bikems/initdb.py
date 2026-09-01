@@ -13,8 +13,11 @@ tests/test_init_db.py（导入回归）复用。
   直线距离米数（结算产物）
 - users / bikes 由清洗后订单派生；派生用户共用同一个随机占位口令的 bcrypt 哈希
   （明文随机不可知故不可登录；只哈希一次——逐用户 bcrypt 在十万行规模下不可接受）
-- 导入期间 SET session_replication_role = replica：禁用业务触发器（历史数据不
-  参与计费与扣款回放）并跳过 FK 即时校验，结束后恢复 origin
+- 导入期间禁用业务触发器：优先 SET session_replication_role = replica（触发器与
+  FK 即时校验一次全关，结束后恢复 origin）；业务账号无该权限时降级为对 orders
+  逐个 ALTER TABLE ... DISABLE TRIGGER（表 owner 可行）——开锁五项校验触发器
+  （triggers.sql）会以「余额不足」拒绝历史订单（派生用户余额为 0），必须禁用
+  才能导入；两者都不可用时告警降级继续
 - 显式主键导入后推进序列，避免后续自增主键撞号
 """
 
@@ -45,6 +48,10 @@ _CSV_TIME_FMT = "%Y-%m-%d %H:%M"
 
 _EARTH_RADIUS_M = 6371000.0
 
+# 历史导入需要按名禁用的业务触发器（sql/triggers.sql；随工单充实）。
+# 导入期间未被禁用的开锁校验会拒绝全部历史订单（派生用户余额为 0）
+_ORDER_TRIGGER_NAMES = ("trg_orders_before_insert",)
+
 
 @dataclass
 class _BikeStat:
@@ -71,23 +78,41 @@ def _haversine_m(x1: float, y1: float, x2: float, y2: float) -> float:
     return 2 * _EARTH_RADIUS_M * math.asin(math.sqrt(a))
 
 
-async def _try_disable_triggers(conn: asyncpg.Connection) -> bool:
-    """尝试关闭本连接的业务触发器与 FK 即时校验，返回是否成功。
+async def _try_disable_triggers(conn: asyncpg.Connection) -> str:
+    """尝试禁用业务触发器（与 FK 即时校验），返回禁用方式。
 
-    session_replication_role 是超级用户参数：业务账号无权限时降级继续而不是让
-    一键初始化整体失败——数据本身满足 FK，且按 users → bikes → orders 顺序落库，
-    跳过校验与否不改变结果。但必须告警提醒运维提权：业务触发器上线后，未经
-    提权的导入会误触发计费等副作用。
+    返回值：``"replica"`` = SET session_replication_role=replica 成功（超级用户
+    参数，触发器与 FK 即时校验一次全关）；``"alter"`` = 无该权限，降级为对 orders
+    逐个 ALTER TABLE ... DISABLE TRIGGER（bikemanager 是表 owner，可行——开锁
+    五项校验触发器会把历史订单全部拦下，必须禁用导入才能走通）；``"none"`` =
+    两者都不可用，告警降级继续而不是让一键初始化整体失败——数据本身满足 FK，
+    且按 users → bikes → orders 顺序落库，但必须告警提醒运维提权。
     """
     try:
         await conn.execute("SET session_replication_role = replica")
+        return "replica"
+    except asyncpg.exceptions.InsufficientPrivilegeError:
+        pass
+    try:
+        for name in _ORDER_TRIGGER_NAMES:
+            await conn.execute(f"ALTER TABLE orders DISABLE TRIGGER {name}")
+        return "alter"
     except asyncpg.exceptions.InsufficientPrivilegeError:
         warnings.warn(
-            "无权限 SET session_replication_role=replica，本次导入未禁用业务触发器",
+            "无权限禁用业务触发器（SET session_replication_role=replica 与"
+            " ALTER TABLE ... DISABLE TRIGGER 均失败），本次导入未禁用业务触发器",
             stacklevel=2,
         )
-        return False
-    return True
+        return "none"
+
+
+async def _restore_triggers(conn: asyncpg.Connection, mode: str) -> None:
+    """按 _try_disable_triggers 返回的方式恢复触发器与 FK 即时校验。"""
+    if mode == "replica":
+        await conn.execute("SET session_replication_role = origin")
+    elif mode == "alter":
+        for name in _ORDER_TRIGGER_NAMES:
+            await conn.execute(f"ALTER TABLE orders ENABLE TRIGGER {name}")
 
 
 async def import_history(conn: asyncpg.Connection, csv_path: Path) -> dict:
@@ -166,7 +191,7 @@ async def import_history(conn: asyncpg.Connection, csv_path: Path) -> dict:
                     stat.last_key = (end, order_id)
                     stat.end_x, stat.end_y = ex, ey
 
-    replica_set = await _try_disable_triggers(conn)
+    trigger_mode = await _try_disable_triggers(conn)
     try:
         async with conn.transaction():
             await conn.copy_records_to_table(
@@ -228,8 +253,7 @@ async def import_history(conn: asyncpg.Connection, csv_path: Path) -> dict:
                     f" (SELECT MAX({column}) FROM {table}), true)"
                 )
     finally:
-        if replica_set:
-            await conn.execute("SET session_replication_role = origin")
+        await _restore_triggers(conn, trigger_mode)
 
     return {
         "rows_read": rows_read,

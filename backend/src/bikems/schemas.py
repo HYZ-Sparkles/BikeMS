@@ -6,7 +6,7 @@
 - ORM 转出：``model_config = ConfigDict(from_attributes=True)``
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -113,11 +113,179 @@ class SimStatusResponse(BaseModel):
 # ============================================================
 # Bikes / Orders（工单 05）
 # ============================================================
+class NearbyBikePublic(BaseModel):
+    """附近车辆检索结果行（distance_m 为到检索圆心的直线距离，米）。"""
+
+    bike_id: int
+    x: float = Field(description="车辆位置经度（GCJ-02）")
+    y: float = Field(description="车辆位置纬度（GCJ-02）")
+    distance_m: int
+    total_rides: int
+
+
+class BikePublic(BaseModel):
+    """车辆公开信息（车辆详情弹窗数据源）。
+
+    status 四态语义：0 正常 / 1 骑行中 / 2 故障 / 3 报废。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    bike_id: int
+    status: int
+    current_x: float | None
+    current_y: float | None
+    total_rides: int
+    last_maintenance: datetime | None
+    created_at: datetime
+
+
+class UnlockRequest(BaseModel):
+    """开锁请求体：车辆与开锁位置（GCJ-02，即骑行起点）。"""
+
+    bike_id: int
+    x: float
+    y: float
+
+
+class OrderPublic(BaseModel):
+    """订单公开信息（骑行面板 / 重进恢复的数据源）。
+
+    track 结构见 routers/orders.py 模块 docstring（[[x, y, "ts"], ...]）。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    order_id: int
+    bike_id: int
+    status: int
+    start_time: datetime
+    start_location_x: float
+    start_location_y: float
+    track: list | None
+    distance: int | None
+
+
+class TrackPointRequest(BaseModel):
+    """轨迹单点上报请求体（GCJ-02 坐标）。"""
+
+    x: float
+    y: float
+
+
+class TrackReportResponse(BaseModel):
+    """轨迹上报结果：当前总点数与本次是否追加（2000 点上限已满则 appended=False）。"""
+
+    points: int
+    appended: bool
 
 # ============================================================
 # Stats（工单 11）
 # ============================================================
+class BikeStatusBreakdown(BaseModel):
+    """车辆四态分布（OverviewResponse 内嵌，缺的状态由路由层补 0）。"""
+
+    normal: int = Field(description="正常（status=0）")
+    riding: int = Field(description="骑行中（status=1）")
+    fault: int = Field(description="故障（status=2）")
+    scrapped: int = Field(description="报废（status=3）")
+
+
+class OverviewResponse(BaseModel):
+    """运营总览卡片（/stats/overview）。
+
+    金额经 JSON 序列化为字符串由前端直接展示；收入 / 消费口径 = transactions
+    聚合（消费含异常订单后续结清，不含充值），见 sql/views.sql 的注释。
+    """
+
+    user_count: int = Field(description="用户总数")
+    bike_total: int = Field(description="车辆总数")
+    bike_status: BikeStatusBreakdown = Field(description="车辆四态分布")
+    today_order_count: int = Field(description="今日订单数（naive UTC 当日）")
+    total_order_count: int = Field(description="累计订单数")
+    total_recharge: Decimal = Field(description="累计充值总额（type=0 流水合计）")
+    total_consumption: Decimal = Field(description="累计消费总额（type=1 流水合计取正）")
+    pending_fault_count: int = Field(description="待处理报修数（status=0）")
+
+
+class DailyStatItem(BaseModel):
+    """单日统计行（视图 v_daily_stats 的一行）。
+
+    order_count 按订单 start_time 口径；income 为当日消费流水合计（正数，元），
+    与订单日期可能不逐日对应（结清流水按流水日计入）。
+    """
+
+    day: date
+    order_count: int
+    income: Decimal
+
+
+class DailyStatsResponse(BaseModel):
+    """每日订单统计响应（day 升序）。"""
+
+    items: list[DailyStatItem]
+
+
+class HeatmapPoint(BaseModel):
+    """热力图格点：约百米网格（坐标 round 3 位小数）内的起/终点计数。
+
+    历史订单无轨迹（ADR 0003），热力图基于起终点坐标而非轨迹。
+    """
+
+    x: float = Field(description="格点经度（GCJ-02）")
+    y: float = Field(description="格点纬度（GCJ-02）")
+    weight: int = Field(description="格点内的订单起/终点数")
+
+
+class HeatmapResponse(BaseModel):
+    """骑行热力图响应。"""
+
+    items: list[HeatmapPoint]
 
 # ============================================================
 # Admin（工单 13）
 # ============================================================
+class UserRideStatItem(BaseModel):
+    """用户骑行统计行（视图 v_user_ride_stats 的一行，口径见 sql/views.sql）。
+
+    total_spent 为 Decimal，经 JSON 序列化为字符串由前端直接展示。
+    """
+
+    user_id: int
+    username: str
+    total_rides: int
+    total_duration_sec: int
+    total_distance_m: int
+    total_spent: Decimal
+
+
+class UserRideStatsResponse(BaseModel):
+    """用户骑行统计分页响应（total 为满足筛选条件的用户总数）。"""
+
+    items: list[UserRideStatItem]
+    total: int
+    page: int
+    page_size: int
+
+
+class AdminBikeItem(BaseModel):
+    """管理端车辆行（含使用频率与维护信息）。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    bike_id: int
+    status: int
+    current_x: float | None
+    current_y: float | None
+    total_rides: int
+    last_maintenance: datetime | None
+    created_at: datetime
+
+
+class AdminBikePageResponse(BaseModel):
+    """车辆使用频率分页响应（固定按 total_rides 降序、bike_id 降序兜底）。"""
+
+    items: list[AdminBikeItem]
+    total: int
+    page: int
+    page_size: int
