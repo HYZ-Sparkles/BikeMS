@@ -1,10 +1,25 @@
 <script setup>
+import { onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
+import { useSimStore } from '../stores/sim'
 import { useUserStore } from '../stores/user'
 
 const user = useUserStore()
+const sim = useSimStore()
 const router = useRouter()
+
+// 全局「模拟模式」标识（spec·模拟模式）：各界面顶部轮询模式状态，
+// 所有在线前端同步可见；模拟移动等控件由地图骑行界面另行实现（工单 05+）
+const SIM_POLL_INTERVAL_MS = 5000
+let simTimer = null
+
+onMounted(() => {
+  sim.refresh()
+  simTimer = setInterval(() => sim.refresh(), SIM_POLL_INTERVAL_MS)
+})
+
+onBeforeUnmount(() => clearInterval(simTimer))
 
 async function onLogout() {
   user.logout() // JWT 无状态，退出即前端清除登录态
@@ -30,6 +45,14 @@ async function onLogout() {
       <el-button size="small" @click="onLogout">退出登录</el-button>
     </div>
   </el-header>
+  <el-alert
+    v-if="sim.loaded && sim.simMode"
+    class="sim-banner"
+    type="warning"
+    :closable="false"
+    show-icon
+    title="模拟模式已开启：业务时间刻度为演示值（全局生效）"
+  />
 </template>
 
 <style scoped>
@@ -57,5 +80,8 @@ async function onLogout() {
 }
 .username {
   color: var(--el-text-color-primary);
+}
+.sim-banner {
+  --el-alert-padding-with-title: 6px 16px;
 }
 </style>

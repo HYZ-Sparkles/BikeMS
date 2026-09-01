@@ -15,3 +15,4 @@ Status: ready-for-human
 ## Comments
 
 - 2026-09-01 实现 + 双轴 code-review 完成并提交（2c41871）。验收标准逐条核对通过；API 测试 7/7 绿；前端 build 通过。管理员脚本默认 admin/admin123（uv run python scripts/register_admin.py）。测试会清空 bikedatabase 业务表，README 已注明专用库覆盖方式。
+- 2026-09-01 工单 04 期间发现并修复两处本工单遗留 bug（详见 04 工单 Comments）：① LoginView 登录流程先调 `profile()` 后落 token，无残留 token 的全新浏览器登录必 401 弹回登录页；② 各视图 `el-container` 缺 `direction="vertical"`，AppHeader 是包装组件致容器方向探测失效，页头被挤成左侧窄块。

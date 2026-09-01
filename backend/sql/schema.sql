@@ -1,4 +1,5 @@
--- BikeMS 表结构：随工单逐步充实（01 users；02 transactions；03 bikes / orders）。
+-- BikeMS 表结构：随工单逐步充实（01 users；02 transactions；03 bikes / orders；
+-- 04 app_config / app_state）。
 -- 幂等重建：先 DROP 再 CREATE；执行本脚本会清空相关业务表。
 
 DROP TABLE IF EXISTS transactions, faults, orders, bikes, app_config, app_state, users CASCADE;
@@ -74,3 +75,18 @@ CREATE TABLE transactions (
 );
 
 CREATE INDEX idx_transactions_user_time ON transactions (user_id, create_time);
+
+-- 业务时间刻度双值表（ADR 0008）：normal_value 真实刻度 / sim_value 演示刻度，
+-- 生效值由 get_config(key) 按当前模式解析（见 procedures.sql）。
+-- 仅参数化时间刻度；单价、位移阈值、轨迹点数上限保持代码字面量，不入本表。
+CREATE TABLE app_config (
+    key          VARCHAR(50)  PRIMARY KEY,
+    normal_value INTEGER      NOT NULL CHECK (normal_value > 0),
+    sim_value    INTEGER      NOT NULL CHECK (sim_value > 0)
+);
+
+-- 全局模式单行表（id 恒为 1）：TRUE = 模拟模式（演示刻度全局生效）
+CREATE TABLE app_state (
+    id       SMALLINT PRIMARY KEY CHECK (id = 1),
+    sim_mode BOOLEAN  NOT NULL DEFAULT FALSE
+);

@@ -1,6 +1,5 @@
 """用户接缝测试：充值 / 交易流水（工单 02）。"""
 
-import asyncio
 from datetime import datetime
 from decimal import Decimal
 
@@ -8,35 +7,7 @@ import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
-from bikems.config import postgres_dsn
-
-from helpers import bearer_headers, login_user, register_user
-
-_DSN = postgres_dsn()
-
-
-def _db_execute(query: str, *args) -> None:
-    """直连测试库执行单条写语句（造数 / 验证约束用）。"""
-
-    async def _run() -> None:
-        conn = await asyncpg.connect(_DSN)
-        try:
-            await conn.execute(query, *args)
-        finally:
-            await conn.close()
-
-    asyncio.run(_run())
-
-
-def _db_fetch(query: str, *args) -> list[asyncpg.Record]:
-    async def _run() -> list[asyncpg.Record]:
-        conn = await asyncpg.connect(_DSN)
-        try:
-            return await conn.fetch(query, *args)
-        finally:
-            await conn.close()
-
-    return asyncio.run(_run())
+from helpers import bearer_headers, db_execute, db_fetch, login_user, register_user
 
 
 def _get_tx(client: TestClient, token: str, params: dict | None = None) -> dict:
@@ -133,9 +104,9 @@ def test_balance_check_constraint_enforced(client: TestClient) -> None:
     uid = body["user_id"]
 
     with pytest.raises(asyncpg.exceptions.CheckViolationError):
-        _db_execute("UPDATE users SET balance = -1 WHERE user_id = $1", uid)
+        db_execute("UPDATE users SET balance = -1 WHERE user_id = $1", uid)
 
-    balance = _db_fetch("SELECT balance FROM users WHERE user_id = $1", uid)[0]["balance"]
+    balance = db_fetch("SELECT balance FROM users WHERE user_id = $1", uid)[0]["balance"]
     assert balance == 0
 
 
@@ -147,7 +118,7 @@ def test_transaction_sign_check_constraint_enforced(client: TestClient) -> None:
 
     # 充值流水配负金额
     with pytest.raises(asyncpg.exceptions.CheckViolationError):
-        _db_execute(
+        db_execute(
             "INSERT INTO transactions (user_id, type, amount, create_time)"
             " VALUES ($1, 0, $2, $3)",
             uid,
@@ -156,7 +127,7 @@ def test_transaction_sign_check_constraint_enforced(client: TestClient) -> None:
         )
     # 消费流水配正金额
     with pytest.raises(asyncpg.exceptions.CheckViolationError):
-        _db_execute(
+        db_execute(
             "INSERT INTO transactions (user_id, type, amount, create_time)"
             " VALUES ($1, 1, $2, $3)",
             uid,
@@ -164,7 +135,7 @@ def test_transaction_sign_check_constraint_enforced(client: TestClient) -> None:
             when,
         )
     # 0 元消费流水合法：免费窗口的结算会用到
-    _db_execute(
+    db_execute(
         "INSERT INTO transactions (user_id, type, amount, create_time) VALUES ($1, 1, $2, $3)",
         uid,
         Decimal("0"),
@@ -177,7 +148,7 @@ def test_transaction_sign_check_constraint_enforced(client: TestClient) -> None:
 # ============================================================
 def _insert_tx(uid: int, type_: int, amount: str, create_time: datetime) -> int:
     """SQL 直插一条流水，返回 transaction_id（便于验证 id 兜底排序）。"""
-    return _db_fetch(
+    return db_fetch(
         "INSERT INTO transactions (user_id, type, amount, create_time) "
         "VALUES ($1, $2, $3, $4) RETURNING transaction_id",
         uid,

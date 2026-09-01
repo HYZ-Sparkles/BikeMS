@@ -39,7 +39,11 @@ request.interceptors.response.use(
         }
       })
     }
-    ElMessage.error(detail || `请求失败（${status ?? '网络错误'}）`)
+    // 轮询类请求传 config.silent：失败不弹错（否则后端抖动时按轮询频率刷屏），
+    // 由调用方保留上次状态自愈；401 仍走上方统一处理
+    if (!error.config?.silent) {
+      ElMessage.error(detail || `请求失败（${status ?? '网络错误'}）`)
+    }
     return Promise.reject(error)
   },
 )

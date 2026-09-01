@@ -20,8 +20,11 @@ const confirmRules = confirmRule(() => registerForm.password)
 
 async function afterLogin(username, password) {
   const { data: tokenResp } = await authApi.login({ username, password })
+  // 先落 token 再取个人信息：profile 的请求头来自 localStorage，
+  // 若顺序颠倒，全新浏览器（无残留 token）会在这一步 401 被弹回登录页
+  user.setSession(tokenResp.access_token, null)
   const { data: profile } = await authApi.profile()
-  user.setSession(tokenResp.access_token, profile)
+  user.setProfile(profile)
   ElMessage.success(`欢迎，${profile.username}`)
   router.push(profile.role === 1 ? '/admin' : '/ride')
 }

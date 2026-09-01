@@ -89,3 +89,22 @@ class TransactionPageResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# ============================================================
+# Sim mode（ADR 0008）
+# ============================================================
+class SimScales(BaseModel):
+    """当前生效的四项时间刻度（秒），随全局模式取 normal / sim 值。"""
+
+    free_duration: int = Field(description="免费时长（秒）")
+    billing_unit: int = Field(description="计费单位（秒）")
+    stationary_timeout: int = Field(description="静止超时（秒）")
+    watchdog_interval: int = Field(description="watchdog 扫描间隔（秒）")
+
+
+class SimStatusResponse(BaseModel):
+    """全局模拟模式状态：查询与切换接口共用（切换返回翻转后的状态）。"""
+
+    sim_mode: bool
+    scales: SimScales
