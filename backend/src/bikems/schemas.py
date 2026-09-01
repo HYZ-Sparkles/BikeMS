@@ -55,3 +55,37 @@ class UserPublic(BaseModel):
     role: int
     created_at: datetime
     last_login: datetime | None
+
+
+# ============================================================
+# Users / Transactions
+# ============================================================
+class RechargeRequest(BaseModel):
+    """充值请求体（任意正金额、最多两位小数）。
+
+    max_digits=10 与 DECIMAL(10,2) 量程一致，但「余额累加后」仍可能溢出，
+    由路由层把 DataError 翻译成 400（见 routers/users.py）。
+    """
+
+    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+
+
+class TransactionPublic(BaseModel):
+    """单条交易流水（type 0 充值 / 1 消费；amount 正充值负消费）。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    transaction_id: int
+    type: int
+    amount: Decimal
+    related_id: int | None
+    create_time: datetime
+
+
+class TransactionPageResponse(BaseModel):
+    """交易流水分页响应（固定按 create_time 倒序）。"""
+
+    items: list[TransactionPublic]
+    total: int
+    page: int
+    page_size: int

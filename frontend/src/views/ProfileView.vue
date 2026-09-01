@@ -5,21 +5,33 @@ import { ElMessage } from 'element-plus'
 
 import AppHeader from '../components/AppHeader.vue'
 import { authApi } from '../api/auth'
+import { usersApi } from '../api/users'
 import { useUserStore } from '../stores/user'
 import { confirmRule, passwordRules } from '../utils/validation'
 
 const user = useUserStore()
 const router = useRouter()
 
-onMounted(async () => {
-  // 个人信息卡数据以服务端为准刷新
-  const { data } = await authApi.profile()
-  user.setProfile(data)
-})
-
 const profile = computed(() => user.profile)
 const formatTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 
+async function refreshProfile() {
+  // 个人信息卡数据以服务端为准刷新
+  const { data } = await authApi.profile()
+  user.setProfile(data)
+}
+
+onMounted(async () => {
+  await refreshProfile()
+  // 充值 / 流水是骑行相关功能，管理员版用户管理不出现（也不必拉数据）
+  if (!user.isAdmin) {
+    loadTransactions()
+  }
+})
+
+// ============================================================
+// 修改密码
+// ============================================================
 const dialogVisible = ref(false)
 const formRef = ref()
 const form = reactive({ old_password: '', new_password: '', confirm: '' })
@@ -46,6 +58,93 @@ async function onChangePassword() {
   } finally {
     loading.value = false
   }
+}
+
+// ============================================================
+// 余额充值
+// ============================================================
+const rechargeVisible = ref(false)
+const rechargeFormRef = ref()
+const rechargeForm = reactive({ amount: '' })
+const rechargeLoading = ref(false)
+
+// 与后端 RechargeRequest 口径一致：正数、最多两位小数、不超 DECIMAL(10,2) 单笔量程
+const MAX_RECHARGE_AMOUNT = 99999999.99
+const amountRules = [
+  { required: true, message: '请输入充值金额', trigger: 'blur' },
+  {
+    validator: (_, value, callback) => {
+      if (!/^\d+(\.\d{1,2})?$/.test(value)) {
+        callback(new Error('金额须为数字且最多两位小数'))
+      } else if (Number(value) <= 0) {
+        callback(new Error('充值金额必须大于 0'))
+      } else if (Number(value) > MAX_RECHARGE_AMOUNT) {
+        callback(new Error('充值金额过大'))
+      } else {
+        callback()
+      }
+    },
+    trigger: 'blur',
+  },
+]
+
+async function onRecharge() {
+  await rechargeFormRef.value.validate()
+  rechargeLoading.value = true
+  try {
+    // 金额以字符串提交，避免浮点数精度引入第三位小数
+    await usersApi.recharge({ amount: rechargeForm.amount })
+    rechargeVisible.value = false
+    ElMessage.success('充值成功，已实时到账')
+    // 余额以服务端为准刷新 store；回到第一页即可看到最新充值流水
+    await refreshProfile()
+    txPage.value = 1
+    await loadTransactions()
+  } finally {
+    rechargeLoading.value = false
+  }
+}
+
+// ============================================================
+// 交易流水（筛选 + 分页）
+// ============================================================
+const txLoading = ref(false)
+const txItems = ref([])
+const txTotal = ref(0)
+const txPage = ref(1)
+const txPageSize = ref(10)
+const txType = ref(null) // null / '' 为全部，0 充值，1 消费
+const txRange = ref([]) // [开始日期, 结束日期]，value-format YYYY-MM-DD
+
+// 类型 → 标签文案与 tag 配色（列表与筛选共用一份口径）
+const TX_TYPE_META = {
+  0: { label: '充值', tag: 'success' },
+  1: { label: '消费', tag: 'warning' },
+}
+
+async function loadTransactions() {
+  txLoading.value = true
+  try {
+    const params = { page: txPage.value, page_size: txPageSize.value }
+    if (txType.value === 0 || txType.value === 1) {
+      params.type = txType.value
+    }
+    if (Array.isArray(txRange.value) && txRange.value.length === 2) {
+      params.start_date = txRange.value[0]
+      params.end_date = txRange.value[1]
+    }
+    const { data } = await usersApi.myTransactions(params)
+    txItems.value = data.items
+    txTotal.value = data.total
+  } finally {
+    txLoading.value = false
+  }
+}
+
+// 筛选条件或每页条数变化后回到第一页再查
+function onQueryChange() {
+  txPage.value = 1
+  loadTransactions()
 }
 </script>
 
@@ -75,8 +174,67 @@ async function onChangePassword() {
           </el-descriptions-item>
         </el-descriptions>
         <div class="actions">
+          <el-button v-if="!user.isAdmin" type="success" @click="rechargeVisible = true">
+            充值
+          </el-button>
           <el-button type="primary" @click="dialogVisible = true">修改密码</el-button>
         </div>
+      </el-card>
+
+      <el-card v-if="!user.isAdmin" class="profile-card" header="交易流水">
+        <div class="filters">
+          <el-select
+            v-model="txType"
+            clearable
+            placeholder="全部类型"
+            style="width: 140px"
+            @change="onQueryChange"
+          >
+            <el-option label="充值" :value="0" />
+            <el-option label="消费" :value="1" />
+          </el-select>
+          <el-date-picker
+            v-model="txRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            @change="onQueryChange"
+          />
+        </div>
+        <el-table v-loading="txLoading" :data="txItems" stripe>
+          <el-table-column label="时间" width="180">
+            <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
+          </el-table-column>
+          <el-table-column label="类型" width="90">
+            <template #default="{ row }">
+              <el-tag :type="TX_TYPE_META[row.type].tag" size="small">
+                {{ TX_TYPE_META[row.type].label }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="金额（元）" width="140">
+            <template #default="{ row }">
+              <span :class="Number(row.amount) > 0 ? 'amount-in' : 'amount-out'">
+                {{ Number(row.amount) > 0 ? `+${row.amount}` : row.amount }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="关联订单">
+            <template #default="{ row }">{{ row.related_id ?? '—' }}</template>
+          </el-table-column>
+        </el-table>
+        <el-pagination
+          v-model:current-page="txPage"
+          v-model:page-size="txPageSize"
+          class="pagination"
+          :total="txTotal"
+          :page-sizes="[5, 10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="loadTransactions"
+          @size-change="onQueryChange"
+        />
       </el-card>
 
       <el-dialog v-model="dialogVisible" title="修改密码" width="420px">
@@ -96,6 +254,23 @@ async function onChangePassword() {
           <el-button type="primary" :loading="loading" @click="onChangePassword">确认修改</el-button>
         </template>
       </el-dialog>
+
+      <el-dialog v-model="rechargeVisible" title="余额充值" width="420px" @closed="rechargeForm.amount = ''">
+        <el-form ref="rechargeFormRef" :model="rechargeForm" label-position="top">
+          <el-form-item label="充值金额（元）" prop="amount" :rules="amountRules">
+            <el-input
+              v-model="rechargeForm.amount"
+              placeholder="正数，最多两位小数"
+              clearable
+              @keyup.enter="onRecharge"
+            />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="rechargeVisible = false">取消</el-button>
+          <el-button type="success" :loading="rechargeLoading" @click="onRecharge">确认充值</el-button>
+        </template>
+      </el-dialog>
     </el-main>
   </el-container>
 </template>
@@ -106,7 +281,9 @@ async function onChangePassword() {
 }
 .main {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
   background: #f5f7fa;
 }
 .profile-card {
@@ -115,5 +292,23 @@ async function onChangePassword() {
 }
 .actions {
   margin-top: 16px;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.amount-in {
+  color: #67c23a;
+  font-weight: 600;
+}
+.amount-out {
+  color: #f56c6c;
+  font-weight: 600;
+}
+.pagination {
+  margin-top: 16px;
+  justify-content: flex-end;
 }
 </style>
