@@ -1,5 +1,7 @@
 <script setup>
 import AppHeader from '../components/AppHeader.vue'
+import OverviewPanel from './admin/OverviewPanel.vue'
+import StatsPanel from './admin/StatsPanel.vue'
 </script>
 
 <template>
@@ -8,7 +10,16 @@ import AppHeader from '../components/AppHeader.vue'
   <el-container class="page" direction="vertical">
     <AppHeader />
     <el-main class="main">
-      <el-empty description="管理后台界面 —— 将在工单 11/12/13（统计分析/监控地图/统计表格）中实现" />
+      <!-- 管理后台各功能一栏一票：后续工单（12 监控地图 / 07 进行中订单 /
+           08 故障处理）在此追加 tab-pane + 面板组件即可 -->
+      <el-tabs>
+        <el-tab-pane label="运营统计" lazy>
+          <OverviewPanel />
+        </el-tab-pane>
+        <el-tab-pane label="用户/车辆统计" lazy>
+          <StatsPanel />
+        </el-tab-pane>
+      </el-tabs>
     </el-main>
   </el-container>
 </template>
@@ -16,10 +27,5 @@ import AppHeader from '../components/AppHeader.vue'
 <style scoped>
 .page {
   height: 100%;
-}
-.main {
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 </style>

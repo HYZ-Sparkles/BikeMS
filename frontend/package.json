@@ -9,7 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@amap/amap-jsapi-loader": "^1.0.1",
     "axios": "^1.6.0",
+    "echarts": "^6.1.0",
     "element-plus": "^2.4.0",
     "pinia": "^2.1.0",
     "vue": "^3.4.0",
