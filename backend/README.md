@@ -13,21 +13,26 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `bikems/schemas.py` | Pydantic 请求/响应模型（金额 Decimal 经 JSON 序列化为字符串，前端直接展示） |
 | `bikems/routers/` | 业务路由，`__init__.py` 聚合挂载到 `/api/v1` |
 | `bikems/timeutil.py` | **全库时间约定：naive UTC**（DB 服务器时区为 +08，落库时间必须由应用层写入，禁止依赖 DB `now()`） |
+| `bikems/sql_scripts.py` | SQL 脚本装载：schema → 触发器 → 存储过程 → 视图按序执行，缺文件跳过（init_db 与测试基座共用） |
+| `bikems/initdb.py` | 一键重建 + 摩拜采样历史导入（清洗、派生 users/bikes、序列推进；工单 03） |
 | `sql/schema.sql` | 表结构（幂等 DROP+CREATE，随工单充实） |
-| `scripts/` | 运维脚本（`register_admin.py` 注册/重置管理员） |
+| `sql/procedures.sql` | 存储过程（随工单充实；02：充值 recharge） |
+| `scripts/` | 运维脚本（`init_db.py` 一键重建+导入+管理员；`register_admin.py` 单独注册/重置管理员） |
 
-## 已实现接口（工单 01）
+## 已实现接口（工单 01/02）
 
 - `POST /api/v1/auth/register` 注册（用户名 3~20 全局唯一、密码 ≥6；仅普通用户；重复 409）
 - `POST /api/v1/auth/login` 登录（JWT 24h，更新 last_login）
 - `GET /api/v1/auth/profile` 当前用户信息（个人信息卡数据源）
 - `POST /api/v1/auth/change-password` 修改密码（204；成功后全部既有登录态失效）
+- `POST /api/v1/users/me/recharge` 充值（存储过程 recharge：入账 + 记 type=0 流水；非正/超两位小数 422、溢出量程 400）
+- `GET /api/v1/users/me/transactions` 我的流水（时间倒序分页；`page`/`page_size`/`type`/`start_date`/`end_date` 筛选，日期按 naive UTC 含当天）
 - `GET /health` 健康检查
 
 ## 测试基座
 
-- **单一接缝：HTTP API**（FastAPI TestClient + 真实 PostgreSQL）。只测响应与可观察的库状态。
-- 隔离：session 开始执行 `sql/schema.sql` 幂等重建；每个测试前 `TRUNCATE ... RESTART IDENTITY CASCADE`。
+- **单一接缝：HTTP API**（FastAPI TestClient + 真实 PostgreSQL）。只测响应与可观察的库状态（导入回归允许直接查库）。
+- 隔离：session 开始经 `sql_scripts.apply_all` 按序执行 `sql/` 脚本（schema → 触发器 → 存储过程 → 视图，缺文件跳过）幂等重建；每个测试前 `TRUNCATE ... RESTART IDENTITY CASCADE`。共享测试辅助在 `tests/helpers.py`（注册/登录/请求头）。
 - ⚠️ 测试会清空 `DATABASE_URL` 指向库的业务表。要专用测试库：`DATABASE_URL=postgresql+asyncpg://... uv run pytest`（需该账号有 CREATEDB 权限先建库）。
 
 # 复用方法
@@ -37,9 +42,12 @@ cd backend
 uv sync                                        # 安装依赖
 uv run uvicorn bikems.main:app --reload        # 启动开发服务器(8000)
 uv run pytest                                  # 跑测试（先读仓库根 .env）
-uv run python scripts/register_admin.py        # 注册/重置管理员（默认 admin/admin123）
-PGPASSWORD=123456 psql -U bikemanager -d bikedatabase -f sql/schema.sql  # 手动建表（03 工单后由 init_db 接管）
+uv run python scripts/init_db.py               # 一键重建 + 导入摩拜历史数据 + 注册管理员（约 4s）
+uv run python scripts/register_admin.py        # 单独注册/重置管理员（默认 admin/admin123）
 ```
+
+init_db 导入口径（工单 03）：清洗丢弃「终点哨兵（120.487, 31.477 附近）」4 行与「起终点直线速度 > 35 km/h」5 行（重叠 3 行，净丢 6 行，导入订单 102355）；历史订单 track 一律 NULL、distance 按起终点直线距离回填；派生 u_<userid> 用户（占位口令不可登录）与车辆（位置=最后一单终点、total_rides=订单数）；导入后序列推进到各表 MAX(id)。
+注：导入尝试 `SET session_replication_role=replica` 禁用业务触发器，业务账号无该权限时告警降级继续（当前无触发器，无副作用；触发器上线后需为账号提权或改用 ALTER TABLE ... DISABLE TRIGGER）。
 
 后续工单的固定套路：
 

@@ -1,0 +1,254 @@
+"""数据库初始化与历史数据导入（工单 03）。
+
+一键重建：按 schema → 触发器 → 存储过程 → 视图顺序执行 sql/ 脚本（脚本自身
+DROP+CREATE，天然幂等）；随后全量导入仓库随附的摩拜采样 CSV 为历史订单，
+并派生 users / bikes 主数据。供 scripts/init_db.py（运维入口）与
+tests/test_init_db.py（导入回归）复用。
+
+导入口径（spec「初始化与历史数据导入」，ADR 0003 / 0005）：
+
+- 清洗：丢弃「终点哨兵」行与「起终点直线速度 > 35 km/h」行，不改动原始 CSV
+- 时间：CSV 是上海本地(+08) naive 时间，落库统一 naive UTC（bikems/timeutil 铁律）
+- orders：status=1 已完成、track 一律 NULL（点云非轨迹）、distance=起终点
+  直线距离米数（结算产物）
+- users / bikes 由清洗后订单派生；派生用户共用同一个随机占位口令的 bcrypt 哈希
+  （明文随机不可知故不可登录；只哈希一次——逐用户 bcrypt 在十万行规模下不可接受）
+- 导入期间 SET session_replication_role = replica：禁用业务触发器（历史数据不
+  参与计费与扣款回放）并跳过 FK 即时校验，结束后恢复 origin
+- 显式主键导入后推进序列，避免后续自增主键撞号
+"""
+
+import csv
+import math
+import secrets
+import warnings
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import asyncpg
+
+from bikems.core import hash_password
+from bikems.sql_scripts import apply_all
+from bikems.timeutil import utcnow_naive
+
+# 坏行判据（数据画像核实）：未知终点用该坐标附近的哨兵值填充
+_SENTINEL_X = 120.487
+_SENTINEL_Y = 31.477
+_SENTINEL_TOL = 0.01  # 度
+_MAX_STRAIGHT_SPEED_KMH = 35.0
+
+# CSV 时间为上海本地(+08) naive，减 8 小时得 naive UTC
+_CSV_TZ_OFFSET = timedelta(hours=8)
+_CSV_TIME_FMT = "%Y-%m-%d %H:%M"
+
+_EARTH_RADIUS_M = 6371000.0
+
+
+@dataclass
+class _BikeStat:
+    """单辆派生车辆的累计：订单数与最后一单信息（初始位置取该车最后一单终点）。"""
+
+    rides: int
+    last_key: tuple[datetime, int]  # (end_time, order_id)，元组比较即 DESC 双键
+    end_x: float
+    end_y: float
+
+
+async def rebuild_database(conn: asyncpg.Connection) -> None:
+    """按固定顺序执行现存 SQL 脚本，幂等重建全部业务对象。"""
+    await apply_all(conn)
+
+
+def _haversine_m(x1: float, y1: float, x2: float, y2: float) -> float:
+    """两经纬度点（度，GCJ-02）之间的球面直线距离（米）。"""
+    lon1, lat1, lon2, lat2 = map(math.radians, (x1, y1, x2, y2))
+    a = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 2 * _EARTH_RADIUS_M * math.asin(math.sqrt(a))
+
+
+async def _try_disable_triggers(conn: asyncpg.Connection) -> bool:
+    """尝试关闭本连接的业务触发器与 FK 即时校验，返回是否成功。
+
+    session_replication_role 是超级用户参数：业务账号无权限时降级继续而不是让
+    一键初始化整体失败——数据本身满足 FK，且按 users → bikes → orders 顺序落库，
+    跳过校验与否不改变结果。但必须告警提醒运维提权：业务触发器上线后，未经
+    提权的导入会误触发计费等副作用。
+    """
+    try:
+        await conn.execute("SET session_replication_role = replica")
+    except asyncpg.exceptions.InsufficientPrivilegeError:
+        warnings.warn(
+            "无权限 SET session_replication_role=replica，本次导入未禁用业务触发器",
+            stacklevel=2,
+        )
+        return False
+    return True
+
+
+async def import_history(conn: asyncpg.Connection, csv_path: Path) -> dict:
+    """解析 CSV 并全量导入历史订单、派生 users / bikes，返回摘要计数。
+
+    摘要键：rows_read 读入行数 / dropped_sentinel 哨兵命中 / dropped_overspeed
+    超速命中 / dropped_overlap 两规则重叠 / orders / users / bikes（导入计数）。
+    """
+    rows_read = dropped_sentinel = dropped_overspeed = dropped_overlap = 0
+
+    now = utcnow_naive()
+    # 占位口令：整次导入只生成一个随机明文并哈希一次，全部派生用户共用
+    placeholder_hash = hash_password(secrets.token_hex(32))
+
+    order_rows: list[tuple] = []
+    user_ids: set[int] = set()
+    bike_stats: dict[int, _BikeStat] = {}
+
+    with open(csv_path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            if not row.get("orderid"):
+                continue
+            rows_read += 1
+
+            order_id = int(row["orderid"])
+            bike_id = int(row["bikeid"])
+            user_id = int(row["userid"])
+            sx, sy = float(row["start_location_x"]), float(row["start_location_y"])
+            ex, ey = float(row["end_location_x"]), float(row["end_location_y"])
+            start = datetime.strptime(row["start_time"], _CSV_TIME_FMT) - _CSV_TZ_OFFSET
+            end = datetime.strptime(row["end_time"], _CSV_TIME_FMT) - _CSV_TZ_OFFSET
+
+            # 清洗谓词独立计数（含两规则重叠行），丢弃取并集
+            is_sentinel = (
+                abs(ex - _SENTINEL_X) <= _SENTINEL_TOL
+                and abs(ey - _SENTINEL_Y) <= _SENTINEL_TOL
+            )
+            hours = (end - start).total_seconds() / 3600
+            # 时长 ≤ 0 的行起终点同样不可信，按超速口径处理
+            speed_kmh = (
+                _haversine_m(sx, sy, ex, ey) / 1000 / hours if hours > 0 else math.inf
+            )
+            is_overspeed = speed_kmh > _MAX_STRAIGHT_SPEED_KMH
+
+            dropped_sentinel += is_sentinel
+            dropped_overspeed += is_overspeed
+            dropped_overlap += is_sentinel and is_overspeed
+            if is_sentinel or is_overspeed:
+                continue
+
+            order_rows.append(
+                (
+                    order_id,
+                    user_id,
+                    bike_id,
+                    1,  # 历史订单一律已完成
+                    start,
+                    sx,
+                    sy,
+                    end,
+                    ex,
+                    ey,
+                    None,  # track：点云非轨迹，一律 NULL（ADR 0003）
+                    round(_haversine_m(sx, sy, ex, ey)),  # 直线距离米数（ADR 0005）
+                )
+            )
+            user_ids.add(user_id)
+
+            # 最后一单 = (end_time, order_id) 最大者，元组比较天然实现 DESC 双键
+            stat = bike_stats.get(bike_id)
+            if stat is None:
+                bike_stats[bike_id] = _BikeStat(1, (end, order_id), ex, ey)
+            else:
+                stat.rides += 1
+                if (end, order_id) > stat.last_key:
+                    stat.last_key = (end, order_id)
+                    stat.end_x, stat.end_y = ex, ey
+
+    replica_set = await _try_disable_triggers(conn)
+    try:
+        async with conn.transaction():
+            await conn.copy_records_to_table(
+                "users",
+                records=[
+                    (uid, f"u_{uid}", placeholder_hash, Decimal("0.00"), 100, 0, now, now, None)
+                    for uid in user_ids
+                ],
+                columns=(
+                    "user_id",
+                    "username",
+                    "password",
+                    "balance",
+                    "credit",
+                    "role",
+                    "pwd_changed_at",
+                    "created_at",
+                    "last_login",
+                ),
+            )
+            await conn.copy_records_to_table(
+                "bikes",
+                records=[
+                    (bid, 0, stat.end_x, stat.end_y, stat.rides, None, now)
+                    for bid, stat in bike_stats.items()
+                ],
+                columns=(
+                    "bike_id",
+                    "status",
+                    "current_x",
+                    "current_y",
+                    "total_rides",
+                    "last_maintenance",
+                    "created_at",
+                ),
+            )
+            await conn.copy_records_to_table(
+                "orders",
+                records=order_rows,
+                columns=(
+                    "order_id",
+                    "user_id",
+                    "bike_id",
+                    "status",
+                    "start_time",
+                    "start_location_x",
+                    "start_location_y",
+                    "end_time",
+                    "end_location_x",
+                    "end_location_y",
+                    "track",
+                    "distance",
+                ),
+            )
+            # 显式主键导入后把序列推进到 MAX(id)，后续自增不与历史数据撞号
+            for table, column in (("users", "user_id"), ("bikes", "bike_id"), ("orders", "order_id")):
+                await conn.execute(
+                    f"SELECT setval(pg_get_serial_sequence('{table}', '{column}'),"
+                    f" (SELECT MAX({column}) FROM {table}), true)"
+                )
+    finally:
+        if replica_set:
+            await conn.execute("SET session_replication_role = origin")
+
+    return {
+        "rows_read": rows_read,
+        "dropped_sentinel": dropped_sentinel,
+        "dropped_overspeed": dropped_overspeed,
+        "dropped_overlap": dropped_overlap,
+        "orders": len(order_rows),
+        "users": len(user_ids),
+        "bikes": len(bike_stats),
+    }
+
+
+async def register_admin(conn: asyncpg.Connection, username: str, password: str) -> None:
+    """重建后的空库直接插入管理员（role=1），语义同 scripts/register_admin.py。"""
+    now = utcnow_naive()
+    await conn.execute(
+        "INSERT INTO users (username, password, role, pwd_changed_at, created_at)"
+        " VALUES ($1, $2, 1, $3, $3)",
+        username,
+        hash_password(password),
+        now,
+    )
