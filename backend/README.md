@@ -15,12 +15,14 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `bikems/timeutil.py` | **全库时间约定：naive UTC**（DB 服务器时区为 +08，落库时间必须由应用层写入，禁止依赖 DB `now()`） |
 | `bikems/sql_scripts.py` | SQL 脚本装载：schema → seed → 触发器 → 存储过程 → 视图按序执行，缺文件跳过（init_db 与测试基座共用；`seed_sql()` 供每测复位配置） |
 | `bikems/initdb.py` | 一键重建 + 摩拜采样历史导入（清洗、派生 users/bikes、序列推进；工单 03） |
-| `sql/schema.sql` | 表结构（幂等 DROP+CREATE，随工单充实） |
+| `sql/schema.sql` | 表结构（幂等 DROP+CREATE，随工单充实；11：faults 立表——业务流与触发器在工单 08） |
 | `sql/seed.sql` | 配置种子（幂等 upsert）：app_config 四项时间刻度 + app_state 复位正常模式 |
-| `sql/procedures.sql` | 存储过程/函数（随工单充实；02：充值 recharge；04：`get_config(key)` 按模式解析刻度生效值，缺行回退内置 normal 默认） |
+| `sql/triggers.sql` | 触发器（随工单充实；05：开锁五项校验 `trg_orders_before_insert`，任一不过给具体中文原因，并发竞态由唯一部分索引兜底） |
+| `sql/procedures.sql` | 存储过程/函数（随工单充实；02：充值 recharge；04：`get_config(key)` 按模式解析刻度生效值，缺行回退内置 normal 默认；05：`nearby_bikes` 附近检索 + `start_ride` 开锁；11：`heatmap_data` 热力图百米格聚合） |
+| `sql/views.sql` | 统计视图（随工单充实；11：`v_bike_status_summary` / `v_daily_stats`；13：`v_user_ride_stats`；车辆使用频率直接查 bikes 表不建视图） |
 | `scripts/` | 运维脚本（`init_db.py` 一键重建+导入+管理员；`register_admin.py` 单独注册/重置管理员） |
 
-## 已实现接口（工单 01/02/04）
+## 已实现接口（工单 01/02/04/05/11/13）
 
 - `POST /api/v1/auth/register` 注册（用户名 3~20 全局唯一、密码 ≥6；仅普通用户；重复 409）
 - `POST /api/v1/auth/login` 登录（JWT 24h，更新 last_login）
@@ -30,6 +32,17 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `GET /api/v1/users/me/transactions` 我的流水（时间倒序分页；`page`/`page_size`/`type`/`start_date`/`end_date` 筛选，日期按 naive UTC 含当天）
 - `GET /api/v1/sim/status` 模拟模式状态（`{sim_mode, scales:{free_duration,billing_unit,stationary_timeout,watchdog_interval}}`；前端顶部轮询数据源）
 - `POST /api/v1/sim/toggle` 翻转全局模拟模式（任意登录用户可切、全局生效，ADR 0008 演示专用设计；返回翻转后状态）
+- `GET /api/v1/bikes/nearby?x&y&radius_m` 附近检索（半径默认 1000 米、越界钳制 100~5000；仅正常车辆、haversine 距离升序、上限 50）
+- `GET /api/v1/bikes/{bike_id}` 车辆详情（状态/位置/总骑行次数/最后维护时间/录入时间；404 不存在）
+- `POST /api/v1/orders/unlock` 开锁（CALL start_ride：订单进行中 + 车辆骑行中；触发器五项校验 P0001→400 原因原文；并发重复 23505→409 按约束名给文案）
+- `GET /api/v1/orders/me/current` 当前用户进行中订单（重进恢复数据源；无则 null）
+- `POST /api/v1/orders/{order_id}/track` 轨迹单点上报（JSONB 追加 `[x, y, ts]` 三元组、服务端 naive UTC、单订单 2000 点上限静默停止；404/403/409）
+- `GET /api/v1/stats/overview` 运营总览（管理员；用户数、车辆四态分布、今日/累计订单、充值与消费总额、待处理报修）
+- `GET /api/v1/stats/daily?start_date&end_date` 每日订单统计（管理员；按日订单量 + 收入双指标，读 v_daily_stats，收入=消费流水口径）
+- `GET /api/v1/stats/heatmap?kind=start|end&start_date&end_date` 骑行热力图（管理员；起/终点切换，百米格聚合 weight，日期可选）
+- `GET /api/v1/admin/stats/users` 用户骑行统计（管理员；总次数/总时长/总距离/总消费，排序白名单枚举 + 用户名模糊搜索 + 分页，读 v_user_ride_stats）
+- `GET /api/v1/admin/stats/bikes` 车辆使用频率（管理员；total_rides 降序 + 状态筛选 + 分页，直接查 bikes 表）
+- `GET /api/v1/admin/users/{user_id}/transactions` 任意用户流水对账（管理员；筛选口径同「我的流水」；404 用户不存在）
 - `GET /health` 健康检查
 
 ## 测试基座
@@ -50,7 +63,7 @@ uv run python scripts/register_admin.py        # 单独注册/重置管理员（
 ```
 
 init_db 导入口径（工单 03）：清洗丢弃「终点哨兵（120.487, 31.477 附近）」4 行与「起终点直线速度 > 35 km/h」5 行（重叠 3 行，净丢 6 行，导入订单 102355）；历史订单 track 一律 NULL、distance 按起终点直线距离回填；派生 u_<userid> 用户（占位口令不可登录）与车辆（位置=最后一单终点、total_rides=订单数）；导入后序列推进到各表 MAX(id)。
-注：导入尝试 `SET session_replication_role=replica` 禁用业务触发器，业务账号无该权限时告警降级继续（当前无触发器，无副作用；触发器上线后需为账号提权或改用 ALTER TABLE ... DISABLE TRIGGER）。
+注：导入期间禁用业务触发器——优先 `SET session_replication_role=replica`（超级用户参数），业务账号无该权限时降级为对 orders 逐个 `ALTER TABLE ... DISABLE TRIGGER`（表 owner 可行，工单 05 起开锁校验触发器必须禁用：派生用户余额 0 会被「余额不足 1 元」整单拒绝），导入完成按方式恢复。
 
 后续工单的固定套路：
 
