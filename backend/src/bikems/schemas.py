@@ -326,3 +326,45 @@ class AdminBikePageResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# ============================================================
+# Watchdog / 进行中订单（工单 07）
+# ============================================================
+class LastOrderPublic(BaseModel):
+    """最近一单（任意状态）：骑行面板发现订单被系统结束后的结算结果数据源。
+
+    fee 口径：已完成 = 实付消费流水金额（含 0 元免费单）；异常 = 按当前刻度
+    实时重算的欠费金额（与 /orders/me/abnormal 同口径）；进行中为 None。
+    balance 为查询时刻余额（展示用）。
+    """
+
+    order_id: int
+    bike_id: int
+    status: int
+    start_time: datetime
+    end_time: datetime | None
+    fee: Decimal | None
+    balance: Decimal
+    distance: int | None
+
+
+class OngoingOrderItem(BaseModel):
+    """管理端进行中订单行。
+
+    last_move_time 为最后一次有效位移（≥ 30 米）时刻，无位移回退开锁时刻；
+    已持续时长由前端按 start_time 自行跳动展示。
+    """
+
+    order_id: int
+    user_id: int
+    username: str
+    bike_id: int
+    start_time: datetime
+    last_move_time: datetime
+
+
+class OngoingOrdersResponse(BaseModel):
+    """进行中订单列表响应（按 start_time 升序）。"""
+
+    items: list[OngoingOrderItem]

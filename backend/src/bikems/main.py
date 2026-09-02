@@ -3,10 +3,12 @@
 - 配置 CORS（开发期全放开，生产期应限定 origin）
 - 启动时初始化 loguru：控制台 INFO + 按日期分文件按级别落盘（仓库根 logs/）
 - 挂载所有路由到 ``/api/v1``；提供 ``/health`` 健康检查
+- lifespan 挂载自动锁车 watchdog 后台任务（工单 07）
 """
 
+import asyncio
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -14,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
 
 from bikems.routers import api_router
+from bikems.watchdog import run_watchdog
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 LOG_DIR = _REPO_ROOT / "logs"
@@ -47,11 +50,21 @@ def _configure_logging() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """启动钩子（表结构由 sql/ 脚本管理，启动不建表）。"""
+    """启动钩子（表结构由 sql/ 脚本管理，启动不建表）。
+
+    自动锁车 watchdog 随应用启动（扫描间隔随模式经 get_config 每轮重读），
+    关闭时取消任务并等待收尾（测试中每个 TestClient 生命周期都会走一遍）。
+    """
     _configure_logging()
+    watchdog_task = asyncio.create_task(run_watchdog(), name="watchdog")
     logger.info("BikeMS starting")
-    yield
-    logger.info("BikeMS shutting down")
+    try:
+        yield
+    finally:
+        watchdog_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await watchdog_task
+        logger.info("BikeMS shutting down")
 
 
 app = FastAPI(

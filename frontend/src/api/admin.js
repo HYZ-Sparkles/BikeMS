@@ -15,4 +15,13 @@ export const adminApi = {
   userTransactions(userId, params) {
     return request.get(`/admin/users/${userId}/transactions`, { params })
   },
+  // 进行中订单列表（工单 07；轮询接口，silent：失败不弹错保留上次数据）
+  ongoingOrders() {
+    return request.get('/admin/orders/ongoing', { silent: true })
+  },
+  // 强制结束进行中订单（与自动锁车同一结算路径）：返回结算结果
+  // { order_id, status, fee, balance, distance }
+  forceEndOrder(orderId) {
+    return request.post(`/admin/orders/${orderId}/force-end`)
+  },
 }

@@ -168,6 +168,7 @@ function enterRiding(order) {
   reportedPoints.value = trackPoints.value.length
   drawTrack()
   startReportTimer()
+  startOrderWatch()
 }
 
 function startReportTimer() {
@@ -183,11 +184,52 @@ function stopReportTimer() {
   }
 }
 
-// 骑行中切换全局模拟模式：按新节奏重排上报定时器
+// ============================================================
+// 订单看护轮询（工单 07）：订单被系统结束（watchdog 自动锁车 / 管理员
+// 强制结束）时收起面板并展示结算结果
+// ============================================================
+let orderWatchTimer = null
+
+function startOrderWatch() {
+  stopOrderWatch()
+  // 演示刻度下静止超时最短 60 秒，2 秒粒度足够跟上演示节奏
+  const interval = sim.simMode ? 2000 : 5000
+  orderWatchTimer = setInterval(checkOrderEnded, interval)
+}
+
+function stopOrderWatch() {
+  if (orderWatchTimer) {
+    clearInterval(orderWatchTimer)
+    orderWatchTimer = null
+  }
+}
+
+async function checkOrderEnded() {
+  const order = currentOrder.value
+  if (!order || ending.value) return
+  try {
+    const { data } = await ridesApi.currentOrder({ silent: true })
+    if (data) return // 仍在进行中
+    // 已被系统结束：拉最近一单结算结果（order_id 比对防串台）并收起面板
+    const { data: last } = await ridesApi.lastOrder({ silent: true })
+    exitRiding()
+    if (last && last.order_id === order.order_id) {
+      showSettlementResult(last, '订单已被系统结束（静止超时自动锁车或管理员强制结束）')
+    }
+    await loadAbnormalOrders()
+  } catch {
+    /* 轮询失败静默：下个周期重试 */
+  }
+}
+
+// 骑行中切换全局模拟模式：按新节奏重排上报定时器与订单看护轮询
 watch(
   () => sim.simMode,
   () => {
-    if (currentOrder.value) startReportTimer()
+    if (currentOrder.value) {
+      startReportTimer()
+      startOrderWatch()
+    }
   },
 )
 
@@ -205,8 +247,12 @@ async function reportTrackPoint() {
       trackPoints.value.push([pos[0], pos[1], naiveUtcText()])
       drawTrack()
     }
-  } catch {
-    /* 单次上报失败已由拦截器弹错：不打断节奏，下个周期重试 */
+  } catch (error) {
+    // 409 = 订单刚被系统结束（watchdog / 强制结束）：立即核对收口，
+    // 由订单看护逻辑收起面板并展示结算结果；其余瞬时失败下个周期重试
+    if (error?.response?.status === 409) {
+      checkOrderEnded()
+    }
   }
 }
 
@@ -229,6 +275,7 @@ function drawTrack() {
 
 function exitRiding() {
   stopReportTimer()
+  stopOrderWatch()
   currentOrder.value = null
   trackPoints.value = []
   reportedPoints.value = 0
@@ -269,15 +316,17 @@ async function onEndRide() {
   }
 }
 
-// 关锁结果反馈：已完成 → 成功提示；余额不足 → 引导充值（订单已转异常，ADR 0004）
-function showSettlementResult(result) {
+// 关锁结果反馈：已完成 → 成功提示；余额不足 → 引导充值（订单已转异常，ADR 0004）。
+// reason 用于系统结束（自动锁车 / 强制结束）时说明来由（工单 07）
+function showSettlementResult(result, reason = '') {
+  const prefix = reason ? `${reason}。` : ''
   const feeText = Number(result.fee) === 0 ? '本次骑行免费' : `本次费用 ${result.fee} 元`
   if (result.status === 1) {
-    ElMessage.success(`骑行结束，${feeText}，余额 ${result.balance} 元`)
+    ElMessage.success(`${prefix}骑行结束，${feeText}，余额 ${result.balance} 元`)
     return
   }
   ElMessageBox.confirm(
-    `余额不足，订单 #${result.order_id} 已转入异常状态，待支付 ${result.fee} 元。充值后可在本页横幅中结算，结清前无法开始新骑行。`,
+    `${prefix}余额不足，订单 #${result.order_id} 已转入异常状态，待支付 ${result.fee} 元。充值后可在本页横幅中结算，结清前无法开始新骑行。`,
     '骑行结束',
     { confirmButtonText: '去充值', cancelButtonText: '稍后处理', type: 'warning' },
   )
@@ -322,6 +371,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   stopReportTimer()
+  stopOrderWatch()
   if (map) {
     map.destroy()
     map = null

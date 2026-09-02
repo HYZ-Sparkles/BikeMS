@@ -19,6 +19,23 @@ export function formatDurationMinutes(totalSeconds) {
   return h > 0 ? `${h} 小时 ${m} 分` : `${m} 分`
 }
 
+// 后端时间戳是 naive UTC：补 Z 按 UTC 解析，避免被浏览器当作本地时区
+// （骑行面板已骑时长、管理端进行中订单的跳动计时共用）
+export function parseNaiveUtc(text) {
+  return new Date(text.endsWith('Z') ? text : `${text}Z`)
+}
+
+// 秒 → 'H:MM:SS'（不足 1 小时 'MM:SS'）：骑行中跳动计时展示
+// （统计表格的「x 小时 y 分」是另一套口径 formatDurationMinutes，不在此）
+export function formatClock(totalSeconds) {
+  const s = Math.max(0, Math.floor(totalSeconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  const two = (n) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${two(m)}:${two(sec)}` : `${two(m)}:${two(sec)}`
+}
+
 // 车辆状态四态 → 标签文案与 tag 配色（语义同 bikes.status，schema.sql）
 export const BIKE_STATUS_META = {
   0: { label: '正常', tag: 'success' },

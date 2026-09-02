@@ -20,14 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bikems.core import require_admin
 from bikems.database import get_db
-from bikems.models import Bike, User
+from bikems.models import Bike, Order, User
+from bikems.routers.orders import _execute_end_ride
 from bikems.routers.users import paginate_transactions
 from bikems.schemas import (
     AdminBikePageResponse,
+    OngoingOrderItem,
+    OngoingOrdersResponse,
+    SettlementResponse,
     TransactionPageResponse,
     UserRideStatItem,
     UserRideStatsResponse,
 )
+from bikems.watchdog import last_movement_time
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -177,3 +182,69 @@ async def user_transactions(
         page=page,
         page_size=page_size,
     )
+
+
+# ============================================================
+# 进行中订单与强制结束（工单 07）
+# ============================================================
+@router.get("/orders/ongoing", response_model=OngoingOrdersResponse)
+async def ongoing_orders(
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OngoingOrdersResponse:
+    """进行中订单列表（管理后台兜底视图）：用户、车辆、开始时间、最后位移时间。
+
+    最后位移时间与 watchdog 同一判定（last_movement_time：≥ 30 米累计位移
+    重新起算，无位移回退开锁时刻），管理端据此识别「停滞」订单；已持续时长
+    由前端按 start_time 自行跳动。
+    """
+    rows = (
+        await db.execute(
+            text(
+                "SELECT o.order_id, o.user_id, u.username, o.bike_id, o.start_time,"
+                " o.start_location_x, o.start_location_y, o.track"
+                " FROM orders o JOIN users u ON u.user_id = o.user_id"
+                " WHERE o.status = 0 ORDER BY o.start_time, o.order_id"
+            )
+        )
+    ).mappings().all()
+    items = [
+        OngoingOrderItem(
+            order_id=row["order_id"],
+            user_id=row["user_id"],
+            username=row["username"],
+            bike_id=row["bike_id"],
+            start_time=row["start_time"],
+            last_move_time=last_movement_time(
+                row["track"],
+                row["start_location_x"],
+                row["start_location_y"],
+                row["start_time"],
+            ),
+        )
+        for row in rows
+    ]
+    return OngoingOrdersResponse(items=items)
+
+
+@router.post("/orders/{order_id}/force-end", response_model=SettlementResponse)
+async def force_end_order(
+    order_id: int,
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SettlementResponse:
+    """强制结束进行中订单：走与自动锁车相同的结算路径（end_ride auto=TRUE）。
+
+    终点取轨迹尾点（无轨迹回退起点）、end_time 取触发时刻、余额不足转异常；
+    与手动关锁 / watchdog / 异常结清共用 _execute_end_ride 的调用与翻译。
+    """
+    order = await db.get(Order, order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="订单不存在"
+        )
+    if order.status != 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="订单不在进行中，无法强制结束"
+        )
+    return await _execute_end_ride(db, order_id, None, None, auto=True)

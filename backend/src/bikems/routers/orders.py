@@ -32,6 +32,7 @@ from bikems.database import get_db
 from bikems.models import Order, User
 from bikems.schemas import (
     AbnormalOrderPublic,
+    LastOrderPublic,
     LockRequest,
     OrderPublic,
     SettlementResponse,
@@ -155,6 +156,40 @@ async def my_abnormal_orders(
         )
     ).mappings().all()
     return [AbnormalOrderPublic.model_validate(dict(r)) for r in rows]
+
+
+@router.get("/me/last", response_model=LastOrderPublic | None)
+async def my_last_order(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> LastOrderPublic | None:
+    """最近一单（任意状态；无订单 null）。
+
+    骑行面板轮询 /me/current 发现订单被系统结束（watchdog 自动锁车 / 管理员
+    强制结束）后的结算结果数据源。fee：已完成取实付消费流水（免费单 0 元），
+    异常按当前刻度实时重算（同 /me/abnormal 口径），进行中为 null。
+    """
+    row = (
+        await db.execute(
+            text(
+                "SELECT o.order_id, o.bike_id, o.status, o.start_time, o.end_time,"
+                " o.distance, u.balance,"
+                " COALESCE(t.paid_fee,"
+                "          CASE WHEN o.end_time IS NULL THEN NULL"
+                "               ELSE calc_ride_fee(o.start_time, o.end_time) END) AS fee"
+                " FROM orders o"
+                " JOIN users u ON u.user_id = o.user_id"
+                " LEFT JOIN LATERAL ("
+                "     SELECT -amount AS paid_fee FROM transactions"
+                "     WHERE related_id = o.order_id AND type = 1"
+                "     ORDER BY transaction_id DESC LIMIT 1) t ON TRUE"
+                " WHERE o.user_id = :uid"
+                " ORDER BY o.order_id DESC LIMIT 1"
+            ),
+            {"uid": user.user_id},
+        )
+    ).mappings().first()
+    return LastOrderPublic.model_validate(dict(row)) if row else None
 
 
 # ============================================================
