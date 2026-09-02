@@ -4,10 +4,13 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import AppHeader from '../components/AppHeader.vue'
+import TrackReplayDialog from '../components/history/TrackReplayDialog.vue'
 import { authApi } from '../api/auth'
+import { historyApi } from '../api/history'
 import { usersApi } from '../api/users'
 import { useUserStore } from '../stores/user'
-import { TX_TYPE_META, formatTime } from '../utils/format'
+import { TX_TYPE_META, formatDistance, formatTime } from '../utils/format'
+import { ORDER_STATUS_META, orderDurationText } from '../utils/order'
 import { confirmRule, passwordRules } from '../utils/validation'
 
 const user = useUserStore()
@@ -22,9 +25,10 @@ async function refreshProfile() {
 
 onMounted(async () => {
   await refreshProfile()
-  // 充值 / 流水是骑行相关功能，管理员版用户管理不出现（也不必拉数据）
+  // 充值 / 流水 / 骑行记录是骑行相关功能，管理员版用户管理不出现（也不必拉数据）
   if (!user.isAdmin) {
     loadTransactions()
+    loadRideHistory()
   }
 })
 
@@ -139,6 +143,47 @@ function onQueryChange() {
   txPage.value = 1
   loadTransactions()
 }
+
+// ============================================================
+// 骑行记录（筛选 + 分页 + 轨迹回放，工单 09）
+// ============================================================
+const rideLoading = ref(false)
+const rideItems = ref([])
+const rideTotal = ref(0)
+const ridePage = ref(1)
+const ridePageSize = ref(10)
+const rideRange = ref([]) // [开始日期, 结束日期]，value-format YYYY-MM-DD
+
+async function loadRideHistory() {
+  rideLoading.value = true
+  try {
+    const params = { page: ridePage.value, page_size: ridePageSize.value }
+    if (Array.isArray(rideRange.value) && rideRange.value.length === 2) {
+      params.start_date = rideRange.value[0]
+      params.end_date = rideRange.value[1]
+    }
+    const { data } = await historyApi.myHistory(params)
+    rideItems.value = data.items
+    rideTotal.value = data.total
+  } finally {
+    rideLoading.value = false
+  }
+}
+
+// 筛选条件或每页条数变化后回到第一页再查
+function onRideQueryChange() {
+  ridePage.value = 1
+  loadRideHistory()
+}
+
+// 回放：列表不含轨迹，点开时取订单详情（含 track 与起终点坐标）再开弹窗
+const replayVisible = ref(false)
+const replayOrder = ref(null)
+async function openReplay(row) {
+  const { data } = await historyApi.orderDetail(row.order_id)
+  replayOrder.value = data
+  replayVisible.value = true
+}
 </script>
 
 <template>
@@ -232,6 +277,63 @@ function onQueryChange() {
         />
       </el-card>
 
+      <!-- 骑行记录（工单 09）：倒序 + 日期筛选 + 分页；行内「回放」打开轨迹弹窗。
+           列比流水区多（起止时间/时长/距离/费用/状态/操作），卡片加宽避免时间列被裁剪 -->
+      <el-card v-if="!user.isAdmin" class="profile-card ride-card" header="骑行记录">
+        <div class="filters">
+          <el-date-picker
+            v-model="rideRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            range-separator="至"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            @change="onRideQueryChange"
+          />
+        </div>
+        <el-table v-loading="rideLoading" :data="rideItems" stripe>
+          <el-table-column label="开始时间" width="165">
+            <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
+          </el-table-column>
+          <el-table-column label="结束时间" width="165">
+            <template #default="{ row }">{{ formatTime(row.end_time) }}</template>
+          </el-table-column>
+          <el-table-column label="时长" width="85">
+            <template #default="{ row }">{{ orderDurationText(row) }}</template>
+          </el-table-column>
+          <el-table-column label="距离" width="100">
+            <template #default="{ row }">
+              {{ row.distance != null ? formatDistance(row.distance) : '—' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="费用（元）" width="90">
+            <template #default="{ row }">{{ row.fee ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="80">
+            <template #default="{ row }">
+              <el-tag :type="ORDER_STATUS_META[row.status].tag" size="small">
+                {{ ORDER_STATUS_META[row.status].label }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" min-width="70">
+            <template #default="{ row }">
+              <el-button size="small" type="primary" plain @click="openReplay(row)">回放</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-pagination
+          v-model:current-page="ridePage"
+          v-model:page-size="ridePageSize"
+          class="pagination"
+          :total="rideTotal"
+          :page-sizes="[5, 10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="loadRideHistory"
+          @size-change="onRideQueryChange"
+        />
+      </el-card>
+
       <el-dialog v-model="dialogVisible" title="修改密码" width="420px">
         <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
           <el-form-item label="原密码" prop="old_password">
@@ -266,6 +368,9 @@ function onQueryChange() {
           <el-button type="success" :loading="rechargeLoading" @click="onRecharge">确认充值</el-button>
         </template>
       </el-dialog>
+
+      <!-- 轨迹回放（工单 09）：有轨迹画折线可播放，无轨迹（导入历史订单）画起终点虚线 -->
+      <TrackReplayDialog v-model="replayVisible" :order="replayOrder" />
     </el-main>
   </el-container>
 </template>
@@ -284,6 +389,10 @@ function onQueryChange() {
 .profile-card {
   width: 720px;
   height: fit-content;
+}
+/* 骑行记录卡片：7 列（起止时间/时长/距离/费用/状态/操作）比流水区宽 */
+.ride-card {
+  width: 860px;
 }
 .actions {
   margin-top: 16px;

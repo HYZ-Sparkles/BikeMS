@@ -7,6 +7,7 @@
 import { onMounted, ref } from 'vue'
 
 import { adminApi } from '../../api/admin'
+import BikeOrderHistoryDialog from '../../components/history/BikeOrderHistoryDialog.vue'
 import {
   BIKE_STATUS_META,
   TX_TYPE_META,
@@ -108,6 +109,14 @@ async function loadBikes() {
 function onBikeQueryChange() {
   bikePage.value = 1
   loadBikes()
+}
+
+// 车辆骑行历史（工单 09）：行操作打开弹窗（订单列表 + 单条回放在弹窗内完成）
+const bikeHistoryVisible = ref(false)
+const bikeHistoryBikeId = ref(null)
+function openBikeHistory(row) {
+  bikeHistoryBikeId.value = row.bike_id
+  bikeHistoryVisible.value = true
 }
 
 // ============================================================
@@ -253,6 +262,14 @@ onMounted(() => {
         <el-table-column label="录入时间">
           <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
         </el-table-column>
+        <!-- 骑行历史（工单 09）：谁在何时骑过这条车的全部订单，弹窗内可逐单回放 -->
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" plain @click="openBikeHistory(row)">
+              骑行历史
+            </el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination
         v-model:current-page="bikePage"
@@ -350,6 +367,9 @@ onMounted(() => {
       </template>
     </el-tab-pane>
   </el-tabs>
+
+  <!-- 车辆骑行历史弹窗（工单 09）：列该车全部订单，点单条「回放」复用轨迹回放弹窗 -->
+  <BikeOrderHistoryDialog v-model="bikeHistoryVisible" :bike-id="bikeHistoryBikeId" />
 </template>
 
 <style scoped>

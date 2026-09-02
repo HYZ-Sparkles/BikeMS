@@ -368,3 +368,82 @@ class OngoingOrdersResponse(BaseModel):
     """进行中订单列表响应（按 start_time 升序）。"""
 
     items: list[OngoingOrderItem]
+
+
+# ============================================================
+# Ride history & replay（工单 09）
+# ============================================================
+class RideHistoryPublic(BaseModel):
+    """我的骑行记录行（ProfileView「骑行记录」列表数据源）。
+
+    列表不回传 track——单订单最多 2000 点，列表回传会爆；轨迹经订单详情接口
+    按需取。fee 口径：已结束订单（1/2）= calc_ride_fee(start_time, end_time)
+    （与 /orders/me/abnormal 实时重算同口径；导入的历史订单无消费流水，这是
+    唯一可推导口径）；进行中（0）fee=NULL。
+    """
+
+    order_id: int
+    bike_id: int
+    status: int = Field(description="订单状态：0 进行中 / 1 已完成 / 2 异常待支付")
+    start_time: datetime
+    end_time: datetime | None
+    distance: int | None = Field(description="结算里程（米）；未结算为空")
+    fee: Decimal | None = Field(description="费用（元）；进行中为空")
+
+
+class RideHistoryPageResponse(BaseModel):
+    """骑行记录分页响应（固定按 start_time 倒序、order_id 倒序兜底）。"""
+
+    items: list[RideHistoryPublic]
+    total: int
+    page: int
+    page_size: int
+
+
+class OrderDetailPublic(BaseModel):
+    """订单详情（轨迹回放弹窗数据源）：含轨迹与起终点坐标。
+
+    track 结构见 routers/orders.py 模块 docstring（[[x, y, "ts"], ...]）；
+    历史导入订单 track 为 NULL（前端按起终点连线展示，ADR 0003）。
+    fee 口径同 RideHistoryPublic。
+    """
+
+    order_id: int
+    user_id: int
+    bike_id: int
+    status: int
+    start_time: datetime
+    end_time: datetime | None
+    start_location_x: float
+    start_location_y: float
+    end_location_x: float | None
+    end_location_y: float | None
+    track: list | None
+    distance: int | None
+    fee: Decimal | None
+
+
+class AdminBikeOrderItem(BaseModel):
+    """车辆骑行历史行（管理端「骑行历史」弹窗数据源，谁在何时骑过）。
+
+    has_track = track IS NOT NULL，供前端区分回放样式（轨迹回放 / 起终点
+    虚线连线）；列表不回传 track 本体，回放时经订单详情接口按需取。
+    """
+
+    username: str
+    order_id: int
+    status: int
+    start_time: datetime
+    end_time: datetime | None
+    distance: int | None
+    fee: Decimal | None
+    has_track: bool
+
+
+class AdminBikeOrderPageResponse(BaseModel):
+    """车辆骑行历史分页响应（固定按 start_time 倒序、order_id 倒序兜底）。"""
+
+    items: list[AdminBikeOrderItem]
+    total: int
+    page: int
+    page_size: int

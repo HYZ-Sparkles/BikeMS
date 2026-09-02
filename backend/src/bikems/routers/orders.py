@@ -20,9 +20,10 @@ trg_orders_before_insert 触发器在 INSERT 前完成，触发器 RAISE（P0001
   已满后不再追加，接口返回 200 + appended=false
 """
 
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,7 +35,10 @@ from bikems.schemas import (
     AbnormalOrderPublic,
     LastOrderPublic,
     LockRequest,
+    OrderDetailPublic,
     OrderPublic,
+    RideHistoryPageResponse,
+    RideHistoryPublic,
     SettlementResponse,
     TrackPointRequest,
     TrackReportResponse,
@@ -354,3 +358,92 @@ async def report_track(
         )
     await db.commit()
     return TrackReportResponse(points=points, appended=True)
+
+
+# ============================================================
+# 骑行记录与轨迹回放（工单 09）
+# ============================================================
+# 已结束订单的费用表达式（工单 09 三个查询共用）：异常待支付与已完成都按
+# calc_ride_fee(start_time, end_time) 实时算——与 /me/abnormal 横幅同口径
+# （导入的历史订单没有消费流水，这是唯一可推导口径）；进行中（end_time 为
+# NULL）不产生费用，直接给 NULL 避免白算。
+_FEE_ENDED_SQL = (
+    "CASE WHEN end_time IS NULL THEN NULL"
+    " ELSE calc_ride_fee(start_time, end_time) END"
+)
+
+
+@router.get("/me/history", response_model=RideHistoryPageResponse)
+async def my_ride_history(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(default=10, ge=1, le=100, description="每页条数"),
+    start_date: date | None = Query(default=None, description="起始日期（含）"),
+    end_date: date | None = Query(default=None, description="结束日期（含）"),
+) -> RideHistoryPageResponse:
+    """我的骑行记录：按开始时间倒序分页，支持日期区间筛选（ProfileView 数据源）。
+
+    日期口径照抄交易流水（naive UTC：下界当日零点含、上界次日零点开，含
+    end_date 当天全天）；同刻按 order_id 倒序兜底，翻页稳定。
+    """
+    conds = ["user_id = :uid"]
+    params: dict[str, object] = {"uid": user.user_id}
+    if start_date is not None:
+        conds.append("start_time >= :start_ts")
+        params["start_ts"] = datetime.combine(start_date, time.min)
+    if end_date is not None:
+        conds.append("start_time < :end_ts")
+        params["end_ts"] = datetime.combine(end_date + timedelta(days=1), time.min)
+    where = " AND ".join(conds)
+
+    total = (
+        await db.execute(text(f"SELECT COUNT(*) FROM orders WHERE {where}"), params)
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            text(
+                "SELECT order_id, bike_id, status, start_time, end_time, distance,"
+                f" {_FEE_ENDED_SQL} AS fee"
+                f" FROM orders WHERE {where}"
+                " ORDER BY start_time DESC, order_id DESC LIMIT :limit OFFSET :offset"
+            ),
+            {**params, "limit": page_size, "offset": (page - 1) * page_size},
+        )
+    ).mappings().all()
+    return RideHistoryPageResponse(
+        items=[RideHistoryPublic.model_validate(dict(r)) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/{order_id}", response_model=OrderDetailPublic)
+async def order_detail(
+    order_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> OrderDetailPublic:
+    """订单详情：轨迹与起终点坐标，轨迹回放弹窗数据源。
+
+    权限：本人或管理员（管理端车辆历史回放复用本接口取轨迹）；他人 403、
+    不存在 404。SELECT o.* 一次带回全部列（含 user_id 供权限判断）。
+    """
+    row = (
+        await db.execute(
+            text(
+                "SELECT o.*,"
+                f" {_FEE_ENDED_SQL} AS fee"
+                " FROM orders o WHERE o.order_id = :oid"
+            ),
+            {"oid": order_id},
+        )
+    ).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="订单不存在")
+    if row["user_id"] != user.user_id and user.role != 1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="仅本人订单或管理员可查看"
+        )
+    return OrderDetailPublic.model_validate(dict(row))

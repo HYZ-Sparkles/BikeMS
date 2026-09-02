@@ -24,6 +24,8 @@ from bikems.models import Bike, Order, User
 from bikems.routers.orders import _execute_end_ride
 from bikems.routers.users import paginate_transactions
 from bikems.schemas import (
+    AdminBikeOrderItem,
+    AdminBikeOrderPageResponse,
     AdminBikePageResponse,
     OngoingOrderItem,
     OngoingOrdersResponse,
@@ -248,3 +250,54 @@ async def force_end_order(
             status_code=status.HTTP_409_CONFLICT, detail="订单不在进行中，无法强制结束"
         )
     return await _execute_end_ride(db, order_id, None, None, auto=True)
+
+
+# ============================================================
+# 车辆骑行历史（工单 09）
+# ============================================================
+@router.get("/bikes/{bike_id}/orders", response_model=AdminBikeOrderPageResponse)
+async def bike_orders(
+    bike_id: int,
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(default=10, ge=1, le=100, description="每页条数"),
+) -> AdminBikeOrderPageResponse:
+    """任意车辆的骑行历史（谁在何时骑过）：按开始时间倒序分页。
+
+    行含 username（骑行人）；has_track = track IS NOT NULL 供前端区分回放样式
+    （轨迹回放 / 导入历史订单按起终点虚线连线，ADR 0003），列表不回传 track
+    本体（单订单最多 2000 点），回放时经 GET /orders/{order_id} 按需取。
+    费用口径与我的骑行记录一致：已结束订单 calc_ride_fee 实时算、进行中 NULL。
+    """
+    if await db.get(Bike, bike_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="车辆不存在"
+        )
+
+    total = (
+        await db.execute(
+            text("SELECT COUNT(*) FROM orders WHERE bike_id = :bid"), {"bid": bike_id}
+        )
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            text(
+                "SELECT u.username, o.order_id, o.status, o.start_time, o.end_time,"
+                " o.distance,"
+                " CASE WHEN o.end_time IS NULL THEN NULL"
+                "      ELSE calc_ride_fee(o.start_time, o.end_time) END AS fee,"
+                " (o.track IS NOT NULL) AS has_track"
+                " FROM orders o JOIN users u ON u.user_id = o.user_id"
+                " WHERE o.bike_id = :bid"
+                " ORDER BY o.start_time DESC, o.order_id DESC LIMIT :limit OFFSET :offset"
+            ),
+            {"bid": bike_id, "limit": page_size, "offset": (page - 1) * page_size},
+        )
+    ).mappings().all()
+    return AdminBikeOrderPageResponse(
+        items=[AdminBikeOrderItem.model_validate(dict(r)) for r in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
