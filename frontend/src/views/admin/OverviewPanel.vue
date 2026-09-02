@@ -180,7 +180,7 @@ onUnmounted(() => {
 <template>
   <div v-loading="overviewLoading">
     <!-- 总览卡片行：第一行用户/车辆/今日订单/累计订单，第二行资金与报修 -->
-    <el-row :gutter="12">
+    <el-row :gutter="12" class="stat-row">
       <el-col :span="6">
         <el-card shadow="never" class="stat-card">
           <div class="stat-label">用户总数</div>
@@ -207,7 +207,7 @@ onUnmounted(() => {
         </el-card>
       </el-col>
     </el-row>
-    <el-row :gutter="12">
+    <el-row :gutter="12" class="stat-row">
       <el-col :span="8">
         <el-card shadow="never" class="stat-card">
           <div class="stat-label">累计充值（元）</div>
@@ -289,10 +289,19 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 等高对齐：卡片填满所在列，行内最高者（车辆卡的副文本）定高，
-   其余卡片随行拉伸，不再参差 */
+/* 等高对齐：列内变 flex、卡片 flex:1 沿列拉伸——行内最高者（车辆卡的副文本）
+   定高，其余卡片随行等高；不用 height:100%（对 auto 高度列是循环百分比，
+   内容换行时会溢出卡片压到下一行）。两行之间留 12px 间距（与 .section 对齐） */
+.stat-row + .stat-row {
+  margin-top: 12px;
+}
+
+.stat-row .el-col {
+  display: flex;
+}
+
 .stat-card {
-  height: 100%;
+  flex: 1;
 }
 
 .stat-card .stat-label {
