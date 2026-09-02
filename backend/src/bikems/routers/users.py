@@ -1,4 +1,4 @@
-"""用户路由：``/users`` 余额充值 / 我的交易流水。
+"""用户路由：``/users`` 余额充值 / 我的交易流水 / 我的报修记录（工单 08）。
 
 充值走存储过程 ``recharge``（业务规则落在数据库层）；时间由应用层传
 naive UTC（见 bikems.timeutil），流水查询的日期区间同样按 naive UTC 理解。
@@ -15,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bikems.core import get_current_user
 from bikems.database import get_db
 from bikems.models import Transaction, User
-from bikems.schemas import RechargeRequest, TransactionPageResponse, UserPublic
+from bikems.schemas import (
+    FaultPublic,
+    RechargeRequest,
+    TransactionPageResponse,
+    UserPublic,
+)
 from bikems.timeutil import utcnow_naive
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -114,3 +119,27 @@ async def my_transactions(
         page=page,
         page_size=page_size,
     )
+
+
+@router.get("/me/faults", response_model=list[FaultPublic])
+async def my_faults(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[FaultPublic]:
+    """我的报修记录（工单 08）：车辆、故障类型、描述、提交时间、处理状态。
+
+    与信用分加分一一对应（ADR 0001：报修记录即加分流水，不另建变动表），按
+    提交时间倒序；不分页——加分来源唯一，单人报修量天然有限（对比流水 / 骑行
+    记录的海量行）。管理员不骑行，正常无数据。
+    """
+    rows = (
+        await db.execute(
+            text(
+                "SELECT fault_id, bike_id, fault_type, description, create_time,"
+                " status, handled_time FROM faults WHERE user_id = :uid"
+                " ORDER BY create_time DESC, fault_id DESC"
+            ),
+            {"uid": user.user_id},
+        )
+    ).mappings().all()
+    return [FaultPublic.model_validate(dict(r)) for r in rows]

@@ -8,6 +8,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -182,18 +183,35 @@ class TrackReportResponse(BaseModel):
 # ============================================================
 # Settlement（工单 06）
 # ============================================================
+class FaultReport(BaseModel):
+    """关锁附带报修（工单 08）：故障类型必选，描述可选。
+
+    fault_type 四类语义同 faults 表（schema.sql）：0 刹车 / 1 轮胎 / 2 车锁 /
+    3 其他；description 上限与列宽一致（VARCHAR(500)）。
+    """
+
+    fault_type: int = Field(ge=0, le=3)
+    description: str | None = Field(default=None, max_length=500)
+
+
 class LockRequest(BaseModel):
-    """关锁请求体：终点位置（GCJ-02，车辆定格于此）。"""
+    """关锁请求体：终点位置（GCJ-02，车辆定格于此）。
+
+    fault 可选：勾选「车辆故障」时报修（工单 08，仅在关锁流程发起）——与结算
+    同一事务提交，车辆释放为正常后立即转故障（触发器），免费窗口内零费用。
+    """
 
     x: float
     y: float
+    fault: FaultReport | None = None
 
 
 class SettlementResponse(BaseModel):
     """关锁 / 结清结果。
 
     status 1 已完成 / 2 异常（余额不足待支付，ADR 0004——fee 即欠费金额）；
-    balance 为操作后余额（未扣款则原样）；distance 为结算里程（米）。
+    balance 为操作后余额（未扣款则原样）；distance 为结算里程（米）；
+    fault_id 为本次关锁附带的报修号（未报修为 None），供前端提示报修结果。
     """
 
     order_id: int
@@ -201,6 +219,7 @@ class SettlementResponse(BaseModel):
     fee: Decimal
     balance: Decimal
     distance: int | None
+    fault_id: int | None = None
 
 
 class AbnormalOrderPublic(BaseModel):
@@ -447,3 +466,59 @@ class AdminBikeOrderPageResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+# ============================================================
+# Faults（工单 08）
+# ============================================================
+class FaultPublic(BaseModel):
+    """我的报修记录行（ProfileView「报修记录」数据源）。
+
+    与信用分加分一一对应（ADR 0001：报修记录即加分流水），供追溯每次 +5。
+    """
+
+    fault_id: int
+    bike_id: int
+    fault_type: int = Field(description="故障类型：0 刹车 / 1 轮胎 / 2 车锁 / 3 其他")
+    description: str | None
+    create_time: datetime = Field(description="提交时间")
+    status: int = Field(description="处理状态：0 待处理 / 1 已处理")
+    handled_time: datetime | None = Field(description="处理时间；待处理为空")
+
+
+class AdminFaultItem(BaseModel):
+    """待处理报修行（视图 v_pending_faults 的一行，管理后台「故障处理」数据源）。
+
+    详情弹窗直接用行内字段（类型与描述、报修人、时间、车辆信息），不再单拉
+    详情接口；username 可空——报修人被删除后 FK SET NULL 保留故障历史。
+    """
+
+    fault_id: int
+    bike_id: int
+    bike_status: int
+    username: str | None
+    fault_type: int
+    description: str | None
+    create_time: datetime
+
+
+class AdminFaultsResponse(BaseModel):
+    """待处理报修列表响应（固定按提交时间升序，先到先处理）。"""
+
+    items: list[AdminFaultItem]
+
+
+class HandleFaultRequest(BaseModel):
+    """处理报修请求体：两个出口二选一。"""
+
+    action: Literal["repair", "scrap"]
+
+
+class HandleFaultResponse(BaseModel):
+    """处理结果：车辆去向（repair → 0 正常 / scrap → 3 报废）与处理时刻。"""
+
+    fault_id: int
+    bike_id: int
+    action: Literal["repair", "scrap"]
+    bike_status: int
+    handled_time: datetime

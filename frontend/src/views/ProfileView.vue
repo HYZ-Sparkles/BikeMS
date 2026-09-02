@@ -10,7 +10,7 @@ import { authApi } from '../api/auth'
 import { historyApi } from '../api/history'
 import { usersApi } from '../api/users'
 import { useUserStore } from '../stores/user'
-import { TX_TYPE_META, formatDistance, formatTime } from '../utils/format'
+import { TX_TYPE_META, FAULT_STATUS_META, FAULT_TYPE_META, formatDistance, formatTime } from '../utils/format'
 import { ORDER_STATUS_META, orderDurationText } from '../utils/order'
 import { confirmRule, passwordRules } from '../utils/validation'
 
@@ -26,10 +26,12 @@ async function refreshProfile() {
 
 onMounted(async () => {
   await refreshProfile()
-  // 充值 / 流水 / 骑行记录是骑行相关功能，管理员版用户管理不出现（也不必拉数据）
+  // 充值 / 流水 / 骑行记录 / 报修记录是骑行相关功能，管理员版用户管理不出现
+  //（也不必拉数据）
   if (!user.isAdmin) {
     loadTransactions()
     loadRideHistory()
+    loadFaults()
   }
 })
 
@@ -179,6 +181,22 @@ function onRideQueryChange() {
 
 // 回放弹窗：打开时按订单 id 拉详情（含 track 与起终点坐标）再开弹窗
 const { replayVisible, replayOrder, openReplay } = useTrackReplay()
+
+// ============================================================
+// 报修记录（工单 08）：信用分加分的追溯依据（ADR 0001：报修记录即加分流水）
+// ============================================================
+const faultLoading = ref(false)
+const faultItems = ref([])
+
+async function loadFaults() {
+  faultLoading.value = true
+  try {
+    const { data } = await usersApi.myFaults()
+    faultItems.value = data
+  } finally {
+    faultLoading.value = false
+  }
+}
 </script>
 
 <template>
@@ -327,6 +345,41 @@ const { replayVisible, replayOrder, openReplay } = useTrackReplay()
           @current-change="loadRideHistory"
           @size-change="onRideQueryChange"
         />
+      </el-card>
+
+      <!-- 报修记录（工单 08）：信用分加分的追溯依据，与个人信息卡的信用分对照 -->
+      <el-card v-if="!user.isAdmin" class="profile-card" header="报修记录">
+        <el-table v-loading="faultLoading" :data="faultItems" stripe>
+          <el-table-column label="车辆" width="90">
+            <template #default="{ row }">#{{ row.bike_id }}</template>
+          </el-table-column>
+          <el-table-column label="故障类型" width="90">
+            <template #default="{ row }">
+              <el-tag type="warning" size="small">
+                {{ FAULT_TYPE_META[row.fault_type]?.label ?? '未知' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="描述" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.description ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="提交时间" width="165">
+            <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
+          </el-table-column>
+          <el-table-column label="处理状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="FAULT_STATUS_META[row.status]?.tag ?? 'info'" size="small">
+                {{ FAULT_STATUS_META[row.status]?.label ?? '未知' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <template #empty>
+            <el-empty
+              description="暂无报修记录；关锁时勾选「车辆故障」提交报修可得信用分 +5（上限 200）"
+              :image-size="80"
+            />
+          </template>
+        </el-table>
       </el-card>
 
       <el-dialog v-model="dialogVisible" title="修改密码" width="420px">

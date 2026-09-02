@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -8,7 +8,7 @@ import RidePanel from '../components/ride/RidePanel.vue'
 import { ridesApi } from '../api/rides'
 import { useSimStore } from '../stores/sim'
 import { loadAMap } from '../utils/amap'
-import { BIKE_STATUS_META, formatDistance, formatTime } from '../utils/format'
+import { BIKE_STATUS_META, FAULT_TYPE_META, formatDistance, formatTime } from '../utils/format'
 import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
 
 // 地图骑行界面（工单 05/06）：左侧高德地图 + 右侧边栏（找车检索 / 骑行面板切换；
@@ -286,9 +286,22 @@ function exitRiding() {
 }
 
 // ============================================================
-// 关锁结算与异常订单（工单 06）
+// 关锁结算与异常订单（工单 06）；关锁弹窗可附带故障报修（工单 08）
 // ============================================================
 const ending = ref(false)
+
+// 结束骑行弹窗：勾选「车辆故障」时随关锁提交报修（仅在关锁流程发起）
+const endDialogVisible = ref(false)
+const faultChecked = ref(false)
+const faultForm = reactive({ fault_type: null, description: '' })
+
+function onEndClick() {
+  // 每次打开复位：上一次的勾选 / 描述不带入本次关锁
+  faultChecked.value = false
+  faultForm.fault_type = null
+  faultForm.description = ''
+  endDialogVisible.value = true
+}
 
 // 关锁终点：定位优先；拿不到定位回退轨迹尾点（与 auto 结算同口径），再退起点
 function lockEndPoint() {
@@ -302,14 +315,25 @@ function lockEndPoint() {
 }
 
 async function onEndRide() {
+  if (faultChecked.value && faultForm.fault_type == null) {
+    ElMessage.warning('勾选车辆故障后请选择故障类型')
+    return
+  }
   const order = currentOrder.value
   if (!order) return
   const [x, y] = await lockEndPoint()
   ending.value = true
   try {
-    const { data } = await ridesApi.lock(order.order_id, x, y)
+    const fault = faultChecked.value
+      ? { fault_type: faultForm.fault_type, description: faultForm.description || null }
+      : undefined
+    const { data } = await ridesApi.lock(order.order_id, x, y, fault)
+    endDialogVisible.value = false
     exitRiding()
     showSettlementResult(data)
+    if (data.fault_id != null) {
+      ElMessage.success(`报修 #${data.fault_id} 已提交，车辆已转故障，信用分奖励 +5（触及上限 200 后不再加分）`)
+    }
     await loadAbnormalOrders()
   } finally {
     ending.value = false
@@ -414,7 +438,7 @@ onBeforeUnmount(() => {
           :order="currentOrder"
           :points="reportedPoints"
           :ending="ending"
-          @end="onEndRide"
+          @end="onEndClick"
         />
         <template v-else>
           <div class="panel-title">附近车辆</div>
@@ -473,6 +497,53 @@ onBeforeUnmount(() => {
         >
           发起骑行
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 结束骑行弹窗（工单 08）：关锁前可勾选「车辆故障」随关锁提交报修 -->
+    <el-dialog v-model="endDialogVisible" title="结束骑行" width="440px">
+      <el-alert
+        class="end-hint"
+        type="info"
+        :closable="false"
+        show-icon
+        title="按当前时刻结算：免费窗口内免费，超出后从开锁起按计费单位计费"
+      />
+      <el-checkbox v-model="faultChecked">车辆故障（随关锁提交报修）</el-checkbox>
+      <template v-if="faultChecked">
+        <el-form label-position="top" class="fault-form">
+          <el-form-item label="故障类型" required>
+            <el-select
+              v-model="faultForm.fault_type"
+              placeholder="选择故障类型"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="(meta, type) in FAULT_TYPE_META"
+                :key="type"
+                :label="meta.label"
+                :value="Number(type)"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="故障描述（可选）">
+            <el-input
+              v-model="faultForm.description"
+              type="textarea"
+              :rows="2"
+              maxlength="500"
+              show-word-limit
+              placeholder="补充故障情况，帮助运维定位"
+            />
+          </el-form-item>
+        </el-form>
+        <div class="fault-hint">
+          提交后车辆立即转故障（不再被检索 / 开锁），报修奖励信用分 +5（上限 200，触顶不再加）；免费窗口内关锁报修不产生费用。
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="endDialogVisible = false">取消</el-button>
+        <el-button type="danger" :loading="ending" @click="onEndRide">结束骑行</el-button>
       </template>
     </el-dialog>
   </el-container>
@@ -550,5 +621,16 @@ onBeforeUnmount(() => {
 }
 .detail-body {
   min-height: 80px;
+}
+.end-hint {
+  margin-bottom: 12px;
+}
+.fault-form {
+  margin-top: 10px;
+}
+.fault-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

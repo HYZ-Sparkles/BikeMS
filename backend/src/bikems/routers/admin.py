@@ -1,4 +1,5 @@
-"""管理后台路由：``/admin`` 用户/车辆统计、任意用户流水查询（工单 13）。
+"""管理后台路由：``/admin`` 用户/车辆统计、任意用户流水查询（工单 13）；
+进行中订单与强制结束（工单 07）；待处理报修列表与处理闭环（工单 08）。
 
 统计口径：
 - 用户骑行统计读视图 ``v_user_ride_stats``（四项指标的详细口径见 sql/views.sql：
@@ -16,17 +17,22 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bikems.core import require_admin
 from bikems.database import get_db
-from bikems.models import Bike, Order, User
-from bikems.routers.orders import FEE_ENDED_SQL, execute_end_ride
+from bikems.models import Bike, Fault, Order, User
+from bikems.routers.orders import FEE_ENDED_SQL, execute_end_ride, raise_pg_business_error
 from bikems.routers.users import paginate_transactions
 from bikems.schemas import (
     AdminBikeOrderItem,
     AdminBikeOrderPageResponse,
     AdminBikePageResponse,
+    AdminFaultItem,
+    AdminFaultsResponse,
+    HandleFaultRequest,
+    HandleFaultResponse,
     OngoingOrderItem,
     OngoingOrdersResponse,
     SettlementResponse,
@@ -34,6 +40,7 @@ from bikems.schemas import (
     UserRideStatItem,
     UserRideStatsResponse,
 )
+from bikems.timeutil import utcnow_naive
 from bikems.watchdog import last_movement_time
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -299,4 +306,77 @@ async def bike_orders(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+# ============================================================
+# 待处理报修与处理闭环（工单 08）
+# ============================================================
+@router.get("/faults", response_model=AdminFaultsResponse)
+async def pending_faults(
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AdminFaultsResponse:
+    """待处理报修列表（视图 v_pending_faults）：详情弹窗所需字段一视齐全。
+
+    按提交时间升序（先到先处理）；已处理的报修不再出现在此——处理动作本身
+    即闭环确认，运营总览的待处理报修数与之同源（status=0 计数）。
+    """
+    rows = (
+        await db.execute(
+            text(
+                "SELECT fault_id, bike_id, bike_status, username, fault_type,"
+                " description, create_time FROM v_pending_faults"
+                " ORDER BY create_time, fault_id"
+            )
+        )
+    ).mappings().all()
+    return AdminFaultsResponse(items=[AdminFaultItem.model_validate(dict(r)) for r in rows])
+
+
+@router.post("/faults/{fault_id}/handle", response_model=HandleFaultResponse)
+async def handle_fault(
+    fault_id: int,
+    req: HandleFaultRequest,
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> HandleFaultResponse:
+    """处理待处理报修：修复（车辆恢复正常、更新最后维护时间）或报废（车辆转报废）。
+
+    两个出口都把报修标记已处理并记录处理时刻（CALL handle_fault；修复的车辆
+    复位由 trg_faults_after_handle 触发器完成，报废在过程内先处置车辆）。
+    历史订单与报修记录原样保留。路由层先做存在 / 待处理预检（404 / 409），
+    过程内检查只作并发兜底（P0001 → 400 原文）。
+    """
+    fault = await db.get(Fault, fault_id)
+    if fault is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="报修不存在")
+    if fault.status != 0:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="报修已处理")
+
+    try:
+        await db.execute(
+            text("CALL handle_fault(:fid, :action, :ts)"),
+            {"fid": fault_id, "action": req.action, "ts": utcnow_naive()},
+        )
+        row = (
+            await db.execute(
+                text("SELECT status FROM bikes WHERE bike_id = :bid"), {"bid": fault.bike_id}
+            )
+        ).scalar_one()
+        handled_time = (
+            await db.execute(
+                text("SELECT handled_time FROM faults WHERE fault_id = :fid"), {"fid": fault_id}
+            )
+        ).scalar_one()
+    except DBAPIError as exc:
+        # 过程内业务拒绝（并发已处理等）→ 400 异常原文
+        await raise_pg_business_error(db, exc)
+    await db.commit()
+    return HandleFaultResponse(
+        fault_id=fault_id,
+        bike_id=fault.bike_id,
+        action=req.action,
+        bike_status=row,
+        handled_time=handled_time,
     )

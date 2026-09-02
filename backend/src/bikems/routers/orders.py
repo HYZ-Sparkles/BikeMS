@@ -1,5 +1,5 @@
 """订单路由：``/orders`` 开锁 / 进行中订单恢复 / 轨迹上报（工单 05）；
-关锁结算与异常订单（工单 06）。
+关锁结算与异常订单（工单 06）；关锁附带故障报修（工单 08）。
 
 开锁走存储过程 ``start_ride``（插入进行中订单 + 车辆置骑行中），五项业务校验由
 trg_orders_before_insert 触发器在 INSERT 前完成，触发器 RAISE（P0001）翻译为
@@ -21,7 +21,7 @@ trg_orders_before_insert 触发器在 INSERT 前完成，触发器 RAISE（P0001
 """
 
 from datetime import date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, text
@@ -33,6 +33,7 @@ from bikems.database import get_db
 from bikems.models import Order, User
 from bikems.schemas import (
     AbnormalOrderPublic,
+    FaultReport,
     LastOrderPublic,
     LockRequest,
     OrderDetailPublic,
@@ -84,6 +85,20 @@ def _unique_constraint_name(exc: DBAPIError) -> str:
     return ""
 
 
+async def raise_pg_business_error(db: AsyncSession, exc: DBAPIError) -> NoReturn:
+    """过程 / 触发器业务拒绝（P0001）的统一翻译：回滚并抛 400（detail 用异常原文）。
+
+    手动关锁 / 结清 / 管理端报修处理共用（unlock 的 23505 并发分支自行处理后
+    也落到这里）。其余 SQLSTATE 不是业务拒绝，原样重抛交给上层。
+    """
+    if getattr(exc.orig, "sqlstate", None) != "P0001":
+        raise
+    await db.rollback()  # 放弃整个事务，连接归还前必须清干净
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail=_pg_message(exc)
+    ) from None
+
+
 async def _get_inprogress_order(db: AsyncSession, user_id: int) -> Order | None:
     """取该用户当前进行中订单（status=0，每人至多一单）；无则 None。"""
     return (
@@ -115,21 +130,18 @@ async def unlock(
         )
     except DBAPIError as exc:
         sqlstate = getattr(exc.orig, "sqlstate", None)
-        await db.rollback()  # 失败即放弃整个事务，连接归还前必须清干净
         if sqlstate == "23505":
             # 并发重复开锁被唯一部分索引兜底：按约束名给可读文案
+            # （回滚后翻译；唯一冲突不是 P0001 业务拒绝，统一翻译会原样重抛）
+            await db.rollback()  # 失败即放弃整个事务，连接归还前必须清干净
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=_UNIQUE_VIOLATION_MESSAGES.get(
                     _unique_constraint_name(exc), "订单冲突，请重试"
                 ),
             ) from None
-        if sqlstate == "P0001":
-            # 触发器五项校验拒绝：detail 直接用异常原文（具体中文原因）
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=_pg_message(exc)
-            ) from None
-        raise
+        # 触发器五项校验拒绝（P0001）：detail 直接用异常原文（具体中文原因）
+        await raise_pg_business_error(db, exc)
     await db.commit()
     return await _get_inprogress_order(db, user.user_id)
 
@@ -217,9 +229,20 @@ async def _get_my_order_for_transition(
 
 
 async def execute_end_ride(
-    db: AsyncSession, order_id: int, end_x: float | None, end_y: float | None, *, auto: bool
+    db: AsyncSession,
+    order_id: int,
+    end_x: float | None,
+    end_y: float | None,
+    *,
+    auto: bool,
+    fault: FaultReport | None = None,
 ) -> SettlementResponse:
-    """调用结算过程并组装响应：fee 取过程返回值，状态 / 余额 / 距离回读一次。"""
+    """调用结算过程并组装响应：fee 取过程返回值，状态 / 余额 / 距离回读一次。
+
+    fault（工单 08，仅手动关锁携带）：结算后同事务插入 faults——end_ride 先把
+    车辆释放为正常，报修触发器随即转故障并给报修人信用分 +5（上限 200），
+    结算与报修要么都生效要么都不生效；免费窗口内关锁零费用照常成立。
+    """
     try:
         fee = (
             await db.execute(
@@ -233,6 +256,31 @@ async def execute_end_ride(
                 },
             )
         ).scalar_one()
+        fault_id = None
+        if fault is not None:
+            # 报修归属取订单的骑行人 / 车辆（结清 / 强制结束不带 fault，不会走到这）
+            target = (
+                await db.execute(
+                    text("SELECT user_id, bike_id FROM orders WHERE order_id = :oid"),
+                    {"oid": order_id},
+                )
+            ).mappings().one()
+            fault_id = (
+                await db.execute(
+                    text(
+                        "INSERT INTO faults (bike_id, user_id, fault_type, description,"
+                        " create_time) VALUES (:bid, :uid, :ftype, :descr, :ts)"
+                        " RETURNING fault_id"
+                    ),
+                    {
+                        "bid": target["bike_id"],
+                        "uid": target["user_id"],
+                        "ftype": fault.fault_type,
+                        "descr": fault.description,
+                        "ts": utcnow_naive(),
+                    },
+                )
+            ).scalar_one()
         row = (
             await db.execute(
                 text(
@@ -243,15 +291,10 @@ async def execute_end_ride(
             )
         ).mappings().one()
     except DBAPIError as exc:
-        await db.rollback()  # 放弃整个事务，连接归还前必须清干净
-        # 过程内业务拒绝（余额不足 / 并发已结算等）：detail 用异常原文
-        if getattr(exc.orig, "sqlstate", None) == "P0001":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=_pg_message(exc)
-            ) from None
-        raise
+        # 过程内业务拒绝（余额不足 / 并发已结算等）→ 400 异常原文
+        await raise_pg_business_error(db, exc)
     await db.commit()
-    return SettlementResponse(order_id=order_id, fee=fee, **dict(row))
+    return SettlementResponse(order_id=order_id, fee=fee, fault_id=fault_id, **dict(row))
 
 
 @router.post("/{order_id}/lock", response_model=SettlementResponse)
@@ -261,13 +304,14 @@ async def lock(
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SettlementResponse:
-    """手动关锁：提交终点位置结束骑行。
+    """手动关锁：提交终点位置结束骑行，可附带故障报修（工单 08）。
 
     余额足够自动扣款、记消费流水、订单已完成；不足则订单转异常挂起、不扣款、
-    车辆即时释放（ADR 0004）——fee 字段即欠费金额。
+    车辆即时释放（ADR 0004）——fee 字段即欠费金额。勾选「车辆故障」时随关锁
+    提交报修：车辆立即转故障、报修人信用分 +5（上限 200），免费窗口内零费用。
     """
     await _get_my_order_for_transition(db, order_id, user.user_id, 0, "订单不在进行中，无法关锁")
-    return await execute_end_ride(db, order_id, req.x, req.y, auto=False)
+    return await execute_end_ride(db, order_id, req.x, req.y, auto=False, fault=req.fault)
 
 
 @router.post("/{order_id}/settle", response_model=SettlementResponse)

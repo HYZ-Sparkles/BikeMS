@@ -30,10 +30,12 @@ export const ridesApi = {
   reportTrack(orderId, x, y) {
     return request.post(`/orders/${orderId}/track`, { x, y }, { silent: true })
   },
-  // 手动关锁（提交终点位置）：返回 { order_id, status, fee, balance, distance }；
-  // status 2 = 余额不足转异常待支付（fee 为欠费金额，ADR 0004）
-  lock(orderId, x, y) {
-    return request.post(`/orders/${orderId}/lock`, { x, y })
+  // 手动关锁（提交终点位置，可附带故障报修，工单 08）：返回
+  // { order_id, status, fee, balance, distance, fault_id }；
+  // status 2 = 余额不足转异常待支付（fee 为欠费金额，ADR 0004）；
+  // fault_id 非空 = 报修已随关锁提交（车辆转故障、信用分 +5 上限 200）
+  lock(orderId, x, y, fault) {
+    return request.post(`/orders/${orderId}/lock`, { x, y, fault })
   },
   // 未结清异常订单列表（横幅数据源；fee 按当前刻度实时重算）
   abnormalOrders() {

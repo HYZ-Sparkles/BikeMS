@@ -1,5 +1,5 @@
 -- BikeMS 存储过程：随工单逐步充实（02 充值；04 get_config；05 附近检索/开锁；
--- 06 结算计费）。
+-- 06 结算计费；08 报修处理闭环）。
 -- 铁律：业务时间由应用层传 naive UTC（数据库服务器时区 +08，禁止在 SQL 里用 now()）。
 -- 幂等：先 DROP 再 CREATE，可重复执行（测试基座每次会话都会整体重放）。
 
@@ -318,6 +318,57 @@ BEGIN
      WHERE bike_id = v_order.bike_id;
 
     RETURN QUERY SELECT v_fee, v_paid;
+END;
+$$;
+
+-- ============================================================
+-- 工单 08：报修处理闭环（管理员）
+-- ============================================================
+
+-- 处理待处理报修：p_action 'repair' 修复 / 'scrap' 报废，两出口都把报修标记
+-- 已处理并记录处理时刻。车辆去向分工：
+--   报废——先置车辆报废（status 2→3），历史订单原样保留；
+--   修复——不动车辆，交给 trg_faults_after_handle 触发器（关单时车辆仍处故障
+--   态 → 恢复正常 + last_maintenance = 处理时刻）；报废出口因车辆已非故障态被
+--   触发器跳过，两个出口共用关单这一个动作。
+-- 行锁串行化同一报修的并发处理；已处理 / 不存在抛 P0001 中文原因（路由层预检
+-- 404 / 409 之外的第二道防线）。
+DROP PROCEDURE IF EXISTS handle_fault(BIGINT, TEXT, TIMESTAMP);
+
+CREATE PROCEDURE handle_fault(
+    p_fault_id     BIGINT,
+    p_action       TEXT,
+    p_handle_time  TIMESTAMP
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_fault faults%ROWTYPE;
+BEGIN
+    IF p_action NOT IN ('repair', 'scrap') THEN
+        RAISE EXCEPTION '非法处理动作（只允许 repair / scrap）：%', p_action;
+    END IF;
+    -- NULL 防御：处理时刻缺失会把 last_maintenance 写空（触发器按非空关单）
+    IF p_handle_time IS NULL THEN
+        RAISE EXCEPTION '处理时刻缺失（时间由应用层传 naive UTC）';
+    END IF;
+
+    SELECT * INTO v_fault FROM faults WHERE fault_id = p_fault_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '报修不存在';
+    END IF;
+    IF v_fault.status <> 0 THEN
+        RAISE EXCEPTION '报修已处理';
+    END IF;
+
+    IF p_action = 'scrap' THEN
+        -- 仅报废仍处故障的车：车辆若已被另行处置（非 2），尊重现状不动
+        UPDATE bikes SET status = 3
+         WHERE bike_id = v_fault.bike_id AND status = 2;
+    END IF;
+
+    UPDATE faults SET status = 1, handled_time = p_handle_time
+     WHERE fault_id = p_fault_id;
 END;
 $$;
 

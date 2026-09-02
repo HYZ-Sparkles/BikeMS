@@ -1,4 +1,5 @@
--- BikeMS 统计视图：随工单逐步充实（11 运营总览/每日订单统计；13 用户骑行统计/车辆使用频率）。
+-- BikeMS 统计视图：随工单逐步充实（11 运营总览/每日订单统计；13 用户骑行统计/车辆使用频率；
+-- 08 待处理故障列表）。
 -- 幂等：先 DROP 再 CREATE，可重复执行（测试基座每次会话都会整体重放）。
 -- 视图只做聚合读模型，不改写业务规则；时间口径与业务表一致（naive UTC）。
 -- 占位语句：纯注释脚本会触发 asyncpg execute 的 NoneType decode bug，保留一条真实语句
@@ -90,3 +91,26 @@ LEFT JOIN (
 -- 车辆使用频率不建视图：total_rides 由关锁结算与历史导入（init_db）维护，
 -- bikes 表本身就是使用频率的口径，直接查表排序即可，不再复制一份冗余聚合。
 -- 参见 routers/admin.py 的 GET /admin/stats/bikes。
+
+-- ============================================================
+-- 工单 08：待处理故障列表（管理后台「故障处理」数据源）
+-- ============================================================
+
+-- 待处理报修（faults.status=0）联出报修人与车辆信息：详情弹窗所需字段一视齐全
+-- （故障类型与描述、报修人、报修时间、车辆当前状态）。username 可空——报修人
+-- 被删除后 FK SET NULL，故障历史照留（显示 '—'）。车辆信息只给状态：待处理报修
+-- 对应车正常都处故障态（2），列出来是防御直插数据 / 报废后遗留的边缘情形。
+DROP VIEW IF EXISTS v_pending_faults;
+
+CREATE VIEW v_pending_faults AS
+SELECT f.fault_id,
+       f.bike_id,
+       b.status    AS bike_status,
+       u.username  AS username,
+       f.fault_type,
+       f.description,
+       f.create_time
+FROM faults f
+JOIN bikes b ON b.bike_id = f.bike_id
+LEFT JOIN users u ON u.user_id = f.user_id
+WHERE f.status = 0;

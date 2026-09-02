@@ -18,12 +18,12 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `bikems/initdb.py` | 一键重建 + 摩拜采样历史导入（清洗、派生 users/bikes、序列推进；工单 03） |
 | `sql/schema.sql` | 表结构（幂等 DROP+CREATE，随工单充实；11：faults 立表——业务流与触发器在工单 08） |
 | `sql/seed.sql` | 配置种子（幂等 upsert）：app_config 四项时间刻度 + app_state 复位正常模式 |
-| `sql/triggers.sql` | 触发器（随工单充实；05：开锁五项校验 `trg_orders_before_insert`，任一不过给具体中文原因，并发竞态由唯一部分索引兜底） |
-| `sql/procedures.sql` | 存储过程/函数（随工单充实；02：充值 recharge；04：`get_config(key)` 按模式解析刻度生效值，缺行回退内置 normal 默认；05：`nearby_bikes` 附近检索 + `start_ride` 开锁；06：`calc_ride_fee` 计费规则唯一事实源 + `end_ride` 结算（手动关锁/auto/异常结清同一过程）+ `geo_distance_m` 球面距离；11：`heatmap_data` 热力图百米格聚合） |
-| `sql/views.sql` | 统计视图（随工单充实；11：`v_bike_status_summary` / `v_daily_stats`；13：`v_user_ride_stats`；车辆使用频率直接查 bikes 表不建视图） |
+| `sql/triggers.sql` | 触发器（随工单充实；05：开锁五项校验 `trg_orders_before_insert`，任一不过给具体中文原因，并发竞态由唯一部分索引兜底；08：报修后 `trg_faults_after_insert` 车辆转故障+报修人信用分 +5 上限 200、处理关单后 `trg_faults_after_handle` 把仍处故障的车辆恢复正常并更新最后维护时间——报废出口车辆已先被处置故跳过） |
+| `sql/procedures.sql` | 存储过程/函数（随工单充实；02：充值 recharge；04：`get_config(key)` 按模式解析刻度生效值，缺行回退内置 normal 默认；05：`nearby_bikes` 附近检索 + `start_ride` 开锁；06：`calc_ride_fee` 计费规则唯一事实源 + `end_ride` 结算（手动关锁/auto/异常结清同一过程）+ `geo_distance_m` 球面距离；08：`handle_fault` 报修处理闭环（repair 修复 / scrap 报废，两出口都关单记处理时刻）；11：`heatmap_data` 热力图百米格聚合） |
+| `sql/views.sql` | 统计视图（随工单充实；11：`v_bike_status_summary` / `v_daily_stats`；13：`v_user_ride_stats`；08：`v_pending_faults` 待处理故障列表（联报修人/车辆信息）；车辆使用频率直接查 bikes 表不建视图） |
 | `scripts/` | 运维脚本（`init_db.py` 一键重建+导入+管理员；`register_admin.py` 单独注册/重置管理员） |
 
-## 已实现接口（工单 01/02/04/05/06/07/09/11/13）
+## 已实现接口（工单 01/02/04/05/06/07/08/09/11/13）
 
 - `POST /api/v1/auth/register` 注册（用户名 3~20 全局唯一、密码 ≥6；仅普通用户；重复 409）
 - `POST /api/v1/auth/login` 登录（JWT 24h，更新 last_login）
@@ -31,6 +31,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `POST /api/v1/auth/change-password` 修改密码（204；成功后全部既有登录态失效）
 - `POST /api/v1/users/me/recharge` 充值（存储过程 recharge：入账 + 记 type=0 流水；非正/超两位小数 422、溢出量程 400）
 - `GET /api/v1/users/me/transactions` 我的流水（时间倒序分页；`page`/`page_size`/`type`/`start_date`/`end_date` 筛选，日期按 naive UTC 含当天）
+- `GET /api/v1/users/me/faults` 我的报修记录（工单 08：车辆/故障类型/描述/提交时间/处理状态，提交时间倒序不分页——报修记录即信用分加分流水，ADR 0001）
 - `GET /api/v1/sim/status` 模拟模式状态（`{sim_mode, scales:{free_duration,billing_unit,stationary_timeout,watchdog_interval}}`；前端顶部轮询数据源）
 - `POST /api/v1/sim/toggle` 翻转全局模拟模式（任意登录用户可切、全局生效，ADR 0008 演示专用设计；返回翻转后状态）
 - `GET /api/v1/bikes/nearby?x&y&radius_m` 附近检索（半径默认 1000 米、越界钳制 100~5000；仅正常车辆、haversine 距离升序、上限 50）
@@ -38,7 +39,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `POST /api/v1/orders/unlock` 开锁（CALL start_ride：订单进行中 + 车辆骑行中；触发器五项校验 P0001→400 原因原文；并发重复 23505→409 按约束名给文案）
 - `GET /api/v1/orders/me/current` 当前用户进行中订单（重进恢复数据源；无则 null）
 - `POST /api/v1/orders/{order_id}/track` 轨迹单点上报（JSONB 追加 `[x, y, ts]` 三元组、服务端 naive UTC、单订单 2000 点上限静默停止；404/403/409）
-- `POST /api/v1/orders/{order_id}/lock` 手动关锁（提交终点位置 → `end_ride` auto=FALSE：计费 `calc_ride_fee` 按当前刻度、余额足够扣款+记消费流水+订单已完成，不足转异常待支付不扣款、车辆即时释放定格终点；免费窗口产生 0 元流水；404/403/409 预检，P0001→400 原文）
+- `POST /api/v1/orders/{order_id}/lock` 手动关锁（提交终点位置，可附带故障报修 → `end_ride` auto=FALSE：计费 `calc_ride_fee` 按当前刻度、余额足够扣款+记消费流水+订单已完成，不足转异常待支付不扣款、车辆即时释放定格终点；免费窗口产生 0 元流水；404/403/409 预检，P0001→400 原文。工单 08：body 可带 `fault{fault_type, description}`——与结算同一事务插 faults，报修触发器把车辆转故障并给报修人信用分 +5（上限 200），响应含 `fault_id`）
 - `GET /api/v1/orders/me/abnormal` 我的未结清异常订单（横幅数据源；欠费 `calc_ride_fee(start,end)` 按当前刻度实时重算）
 - `POST /api/v1/orders/{order_id}/settle` 主动结算异常订单（充值后复用 `end_ride` status=2 分支：扣款+记流水+转已完成；余额仍不足 400 具体原因）
 - `GET /api/v1/orders/me/last` 最近一单（任意状态；工单 07——订单被系统结束后骑行面板拉结算结果：fee 已完成=实付流水、异常=按当前刻度重算、进行中 null；无订单 null）
@@ -53,6 +54,8 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `GET /api/v1/admin/stats/users` 用户骑行统计（管理员；总次数/总时长/总距离/总消费，排序白名单枚举 + 用户名模糊搜索 + 分页，读 v_user_ride_stats）
 - `GET /api/v1/admin/stats/bikes` 车辆使用频率（管理员；total_rides 降序 + 状态筛选 + 分页，直接查 bikes 表）
 - `GET /api/v1/admin/users/{user_id}/transactions` 任意用户流水对账（管理员；筛选口径同「我的流水」；404 用户不存在）
+- `GET /api/v1/admin/faults` 待处理报修列表（工单 08：管理员；读 v_pending_faults——车辆/车辆状态/报修人/故障类型/描述/提交时间一视齐全，提交时间升序；详情弹窗直接用行数据）
+- `POST /api/v1/admin/faults/{fault_id}/handle` 处理报修（工单 08：管理员；body `{action: repair|scrap}` → CALL handle_fault：修复=车辆恢复正常+last_maintenance=处理时刻（触发器）、报废=车辆转报废不动维护时间，历史订单保留；两出口都关单记处理时刻并出队；404/409 预检，P0001→400 并发兜底）
 - `GET /health` 健康检查
 
 ## 测试基座

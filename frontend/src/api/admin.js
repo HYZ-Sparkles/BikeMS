@@ -24,4 +24,13 @@ export const adminApi = {
   forceEndOrder(orderId) {
     return request.post(`/admin/orders/${orderId}/force-end`)
   },
+  // 待处理报修列表（工单 08；行含详情弹窗所需全部字段），固定按提交时间升序
+  pendingFaults() {
+    return request.get('/admin/faults')
+  },
+  // 处理报修：action 'repair' 修复（车辆恢复正常+更新维护时间）/'scrap' 报废；
+  // 返回 { fault_id, bike_id, action, bike_status, handled_time }
+  handleFault(faultId, action) {
+    return request.post(`/admin/faults/${faultId}/handle`, { action })
+  },
 }

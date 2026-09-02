@@ -49,3 +49,18 @@ export const TX_TYPE_META = {
   0: { label: '充值', tag: 'success' },
   1: { label: '消费', tag: 'warning' },
 }
+
+// 故障类型四类 → 标签文案（语义同 faults.fault_type，schema.sql：
+// 0 刹车 / 1 轮胎 / 2 车锁 / 3 其他）
+export const FAULT_TYPE_META = {
+  0: { label: '刹车' },
+  1: { label: '轮胎' },
+  2: { label: '车锁' },
+  3: { label: '其他' },
+}
+
+// 报修处理状态 → 标签文案与 tag 配色（status 0 待处理 / 1 已处理）
+export const FAULT_STATUS_META = {
+  0: { label: '待处理', tag: 'warning' },
+  1: { label: '已处理', tag: 'success' },
+}
