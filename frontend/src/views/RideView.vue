@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AppHeader from '../components/AppHeader.vue'
 import RidePanel from '../components/ride/RidePanel.vue'
@@ -10,9 +11,11 @@ import { loadAMap } from '../utils/amap'
 import { BIKE_STATUS_META, formatDistance, formatTime } from '../utils/format'
 import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
 
-// 地图骑行界面（工单 05）：左侧高德地图 + 右侧边栏（找车检索 / 骑行面板切换）。
-// 坐标全程 GCJ-02：高德定位原生即 GCJ-02，与后端车辆 / 轨迹坐标一致，无需转换。
+// 地图骑行界面（工单 05/06）：左侧高德地图 + 右侧边栏（找车检索 / 骑行面板切换；
+// 异常订单横幅常驻边栏顶部）。坐标全程 GCJ-02：高德定位原生即 GCJ-02，与后端
+// 车辆 / 轨迹坐标一致，无需转换。
 const sim = useSimStore()
+const router = useRouter()
 
 // ============================================================
 // 地图与定位
@@ -224,12 +227,91 @@ function drawTrack() {
   }
 }
 
+function exitRiding() {
+  stopReportTimer()
+  currentOrder.value = null
+  trackPoints.value = []
+  reportedPoints.value = 0
+  if (trackPolyline) {
+    map.remove(trackPolyline)
+    trackPolyline = null
+  }
+}
+
+// ============================================================
+// 关锁结算与异常订单（工单 06）
+// ============================================================
+const ending = ref(false)
+
+// 关锁终点：定位优先；拿不到定位回退轨迹尾点（与 auto 结算同口径），再退起点
+function lockEndPoint() {
+  return currentPosition().then((pos) => {
+    if (pos) return pos
+    const pts = trackPoints.value
+    if (pts.length > 0) return [pts[pts.length - 1][0], pts[pts.length - 1][1]]
+    const order = currentOrder.value
+    return [order.start_location_x, order.start_location_y]
+  })
+}
+
+async function onEndRide() {
+  const order = currentOrder.value
+  if (!order) return
+  const [x, y] = await lockEndPoint()
+  ending.value = true
+  try {
+    const { data } = await ridesApi.lock(order.order_id, x, y)
+    exitRiding()
+    showSettlementResult(data)
+    await loadAbnormalOrders()
+  } finally {
+    ending.value = false
+  }
+}
+
+// 关锁结果反馈：已完成 → 成功提示；余额不足 → 引导充值（订单已转异常，ADR 0004）
+function showSettlementResult(result) {
+  const feeText = Number(result.fee) === 0 ? '本次骑行免费' : `本次费用 ${result.fee} 元`
+  if (result.status === 1) {
+    ElMessage.success(`骑行结束，${feeText}，余额 ${result.balance} 元`)
+    return
+  }
+  ElMessageBox.confirm(
+    `余额不足，订单 #${result.order_id} 已转入异常状态，待支付 ${result.fee} 元。充值后可在本页横幅中结算，结清前无法开始新骑行。`,
+    '骑行结束',
+    { confirmButtonText: '去充值', cancelButtonText: '稍后处理', type: 'warning' },
+  )
+    .then(() => router.push({ name: 'me' }))
+    .catch(() => {})
+}
+
+// 未结清异常订单横幅：进入界面 / 关锁 / 结算后刷新（充值在用户管理界面完成）
+const abnormalOrders = ref([])
+const settlingId = ref(null)
+
+async function loadAbnormalOrders() {
+  const { data } = await ridesApi.abnormalOrders()
+  abnormalOrders.value = data
+}
+
+async function onSettle(order) {
+  settlingId.value = order.order_id
+  try {
+    const { data } = await ridesApi.settle(order.order_id)
+    ElMessage.success(`订单 #${order.order_id} 已结清，扣费 ${data.fee} 元，余额 ${data.balance} 元`)
+    await loadAbnormalOrders()
+  } finally {
+    settlingId.value = null
+  }
+}
+
 // ============================================================
 // 生命周期：挂载（先地图后恢复） / 卸载清理
 // ============================================================
 onMounted(async () => {
   await initMap()
-  // 重进恢复：有进行中订单则直接回到骑行面板，时长 / 费用按 start_time 续算
+  // 异常订单横幅与骑行恢复并行加载：横幅失败不阻塞面板恢复
+  loadAbnormalOrders().catch(() => {})
   try {
     const { data } = await ridesApi.currentOrder()
     if (data) enterRiding(data)
@@ -255,7 +337,35 @@ onBeforeUnmount(() => {
     <el-main class="main">
       <div ref="mapEl" class="map"></div>
       <div class="sidebar">
-        <RidePanel v-if="currentOrder" :order="currentOrder" :points="reportedPoints" />
+        <!-- 未结清异常订单横幅（ADR 0004）：常驻顶部，充值后在此主动结算 -->
+        <el-alert
+          v-for="o in abnormalOrders"
+          :key="o.order_id"
+          class="abnormal-banner"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="`订单 #${o.order_id} 待支付 ${o.fee} 元，结清后才能骑行`"
+        >
+          <div class="banner-actions">
+            <el-button
+              size="small"
+              type="warning"
+              :loading="settlingId === o.order_id"
+              @click="onSettle(o)"
+            >
+              立即结算
+            </el-button>
+            <el-button size="small" text @click="router.push({ name: 'me' })">去充值</el-button>
+          </div>
+        </el-alert>
+        <RidePanel
+          v-if="currentOrder"
+          :order="currentOrder"
+          :points="reportedPoints"
+          :ending="ending"
+          @end="onEndRide"
+        />
         <template v-else>
           <div class="panel-title">附近车辆</div>
           <div class="search-row">
@@ -341,6 +451,14 @@ onBeforeUnmount(() => {
   padding: 16px;
   border-left: 1px solid var(--el-border-color-light);
   background: #fff;
+}
+.abnormal-banner {
+  margin-bottom: 12px;
+}
+.banner-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
 }
 .panel-title {
   margin-bottom: 12px;

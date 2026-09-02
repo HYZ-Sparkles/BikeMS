@@ -1,4 +1,5 @@
--- BikeMS 存储过程：随工单逐步充实（02 充值；04 get_config）。
+-- BikeMS 存储过程：随工单逐步充实（02 充值；04 get_config；05 附近检索/开锁；
+-- 06 结算计费）。
 -- 铁律：业务时间由应用层传 naive UTC（数据库服务器时区 +08，禁止在 SQL 里用 now()）。
 -- 幂等：先 DROP 再 CREATE，可重复执行（测试基座每次会话都会整体重放）。
 
@@ -139,6 +140,184 @@ BEGIN
     VALUES (p_user_id, p_bike_id, 0, p_start_time, p_start_x, p_start_y);
 
     UPDATE bikes SET status = 1 WHERE bike_id = p_bike_id;
+END;
+$$;
+
+-- ============================================================
+-- 工单 06：关锁结算与异常订单
+-- ============================================================
+
+-- 球面直线距离（米）：GCJ-02 经纬度两点间，与 initdb 的 _haversine_m 同口径。
+-- 供结算距离与后续工单复用（nearby_bikes 的 bbox 粗过滤与精算结构耦合在
+-- CTE 里，不强并）。
+DROP FUNCTION IF EXISTS geo_distance_m(DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION);
+
+CREATE FUNCTION geo_distance_m(
+    p_x1 DOUBLE PRECISION,
+    p_y1 DOUBLE PRECISION,
+    p_x2 DOUBLE PRECISION,
+    p_y2 DOUBLE PRECISION
+)
+RETURNS DOUBLE PRECISION
+LANGUAGE sql IMMUTABLE
+AS $$
+    SELECT 6371000 * 2 * asin(sqrt(
+        power(sin(radians(p_y2 - p_y1) / 2), 2)
+        + cos(radians(p_y1)) * cos(radians(p_y2))
+          * power(sin(radians(p_x2 - p_x1) / 2), 2)
+    ));
+$$;
+
+-- 计费规则唯一事实源（前端 RidePanel 的本地估算与之对齐）：总时长 ≤ 免费时长
+-- → 0 元；否则从开锁起全程 CEIL(时长 / 计费单位) × 1 元，两位小数。
+-- 刻度经 get_config 取当前生效值（模式切换即时反映）；时长只由参数时间戳计算
+-- （naive UTC 铁律，不在 SQL 里取 now()）。
+DROP FUNCTION IF EXISTS calc_ride_fee(TIMESTAMP, TIMESTAMP);
+
+CREATE FUNCTION calc_ride_fee(p_start TIMESTAMP, p_end TIMESTAMP)
+RETURNS NUMERIC(10, 2)
+LANGUAGE plpgsql STABLE
+AS $$
+DECLARE
+    v_seconds NUMERIC;
+BEGIN
+    v_seconds := GREATEST(EXTRACT(EPOCH FROM (p_end - p_start)), 0);
+    IF v_seconds <= get_config('free_duration') THEN
+        RETURN 0.00;
+    END IF;
+    RETURN CEIL(v_seconds / get_config('billing_unit')) * 1.00;
+END;
+$$;
+
+-- 结束骑行计费：同一过程服务手动关锁 / 自动锁车 / 管理员强制结束 / 异常订单
+-- 结清（spec 实现决策），auto 标记程序化调用（工单 07 的调用方约定）。
+--   进行中（status=0）：auto=FALSE 终点 = (p_end_x, p_end_y)（手动提交）；
+--   auto=TRUE 终点 = 轨迹尾点（无轨迹回退起点）。计费 calc_ride_fee(start,
+--   p_end_time)；余额足够 → 扣款 + 记消费流水（免费为 0 元流水）+ 订单已完成；
+--   不足 → 订单转异常挂起、不扣款（ADR 0004）。两种出口都：车辆定格终点并
+--   恢复正常、total_rides +1、distance 结算写入（轨迹折线长度，无轨迹按起点
+--   终点直线，与历史订单回填同口径）。
+--   异常（status=2）：主动结清。忽略 p_end_*；按已记录的 end_time 按当前刻度
+--   重算费用，余额不足抛错；足够则扣款 + 记流水 + 转已完成（p_end_time 用作
+--   结清时刻的流水时间）。
+--   已完成 / 不存在：抛错（并发兜底；HTTP 层有预检，见 routers/orders.py）。
+-- 返回 (fee, paid)：fee 本次结算金额；paid 是否已扣款（FALSE = 待支付）。
+-- 扣款用 guarded UPDATE（balance >= fee 才扣）原子完成，杜绝 check-then-act
+-- 竞态；并发充值只会增余额，方向天然安全。
+DROP FUNCTION IF EXISTS end_ride(BIGINT, DOUBLE PRECISION, DOUBLE PRECISION, TIMESTAMP, BOOLEAN);
+
+CREATE FUNCTION end_ride(
+    p_order_id BIGINT,
+    p_end_x    DOUBLE PRECISION,
+    p_end_y    DOUBLE PRECISION,
+    p_end_time TIMESTAMP,
+    p_auto     BOOLEAN DEFAULT FALSE
+)
+RETURNS TABLE(fee NUMERIC, paid BOOLEAN)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_order  orders%ROWTYPE;
+    v_end_x  DOUBLE PRECISION;
+    v_end_y  DOUBLE PRECISION;
+    v_fee    NUMERIC(10, 2);
+    v_paid   BOOLEAN;
+    v_dist   DOUBLE PRECISION;
+    v_prev_x DOUBLE PRECISION;
+    v_prev_y DOUBLE PRECISION;
+    v_pt     JSONB;
+BEGIN
+    -- 行锁串行化同一订单的并发结算（手动关锁 / auto / 结清三方）
+    SELECT * INTO v_order FROM orders WHERE order_id = p_order_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '订单不存在';
+    END IF;
+
+    -- NULL 防御：GREATEST(EXTRACT(...), 0) 会把 NULL 时长当 0 秒静默免费结单
+    IF p_end_time IS NULL THEN
+        RAISE EXCEPTION '结算时刻缺失（时间由应用层传 naive UTC）';
+    END IF;
+
+    IF v_order.status = 1 THEN
+        RAISE EXCEPTION '订单已结算';
+    END IF;
+
+    IF v_order.status = 2 THEN
+        IF v_order.end_time IS NULL THEN
+            RAISE EXCEPTION '异常订单缺少关锁时间';
+        END IF;
+        v_fee := calc_ride_fee(v_order.start_time, v_order.end_time);
+        UPDATE users SET balance = balance - v_fee
+         WHERE user_id = v_order.user_id AND balance >= v_fee;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION '余额不足，请先充值';
+        END IF;
+        INSERT INTO transactions (user_id, type, amount, related_id, create_time)
+        VALUES (v_order.user_id, 1, -v_fee, p_order_id, p_end_time);
+        UPDATE orders SET status = 1 WHERE order_id = p_order_id;
+        RETURN QUERY SELECT v_fee, TRUE;
+        RETURN;
+    END IF;
+
+    -- 进行中订单：先定终点
+    IF p_auto THEN
+        IF v_order.track IS NOT NULL AND jsonb_array_length(v_order.track) > 0 THEN
+            v_pt := v_order.track -> (jsonb_array_length(v_order.track) - 1);
+            v_end_x := (v_pt ->> 0)::DOUBLE PRECISION;
+            v_end_y := (v_pt ->> 1)::DOUBLE PRECISION;
+        ELSE
+            v_end_x := v_order.start_location_x;  -- 无轨迹：车未移动，定格起点
+            v_end_y := v_order.start_location_y;
+        END IF;
+    ELSIF p_end_x IS NULL OR p_end_y IS NULL THEN
+        RAISE EXCEPTION '手动关锁必须提交终点位置';
+    ELSE
+        v_end_x := p_end_x;
+        v_end_y := p_end_y;
+    END IF;
+
+    -- distance = 起点 → 各轨迹点 → 终点的折线长度（ADR 0005）
+    v_prev_x := v_order.start_location_x;
+    v_prev_y := v_order.start_location_y;
+    v_dist := 0;
+    IF v_order.track IS NOT NULL THEN
+        FOR v_pt IN SELECT jsonb_array_elements(v_order.track) LOOP
+            v_dist := v_dist + geo_distance_m(
+                v_prev_x, v_prev_y, (v_pt ->> 0)::DOUBLE PRECISION, (v_pt ->> 1)::DOUBLE PRECISION
+            );
+            v_prev_x := (v_pt ->> 0)::DOUBLE PRECISION;
+            v_prev_y := (v_pt ->> 1)::DOUBLE PRECISION;
+        END LOOP;
+    END IF;
+    v_dist := v_dist + geo_distance_m(v_prev_x, v_prev_y, v_end_x, v_end_y);
+
+    v_fee := calc_ride_fee(v_order.start_time, p_end_time);
+    UPDATE users SET balance = balance - v_fee
+     WHERE user_id = v_order.user_id AND balance >= v_fee;
+    v_paid := FOUND;
+
+    UPDATE orders
+       SET status = CASE WHEN v_paid THEN 1 ELSE 2 END,
+           end_time = p_end_time,
+           end_location_x = v_end_x,
+           end_location_y = v_end_y,
+           distance = round(v_dist)::INTEGER
+     WHERE order_id = p_order_id;
+
+    IF v_paid THEN
+        INSERT INTO transactions (user_id, type, amount, related_id, create_time)
+        VALUES (v_order.user_id, 1, -v_fee, p_order_id, p_end_time);
+    END IF;
+
+    -- 车辆即时释放（欠费同样释放，ADR 0004）：定格终点、恢复正常、total_rides +1
+    UPDATE bikes
+       SET status = 0,
+           current_x = v_end_x,
+           current_y = v_end_y,
+           total_rides = total_rides + 1
+     WHERE bike_id = v_order.bike_id;
+
+    RETURN QUERY SELECT v_fee, v_paid;
 END;
 $$;
 

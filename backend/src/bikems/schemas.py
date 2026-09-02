@@ -180,6 +180,43 @@ class TrackReportResponse(BaseModel):
     appended: bool
 
 # ============================================================
+# Settlement（工单 06）
+# ============================================================
+class LockRequest(BaseModel):
+    """关锁请求体：终点位置（GCJ-02，车辆定格于此）。"""
+
+    x: float
+    y: float
+
+
+class SettlementResponse(BaseModel):
+    """关锁 / 结清结果。
+
+    status 1 已完成 / 2 异常（余额不足待支付，ADR 0004——fee 即欠费金额）；
+    balance 为操作后余额（未扣款则原样）；distance 为结算里程（米）。
+    """
+
+    order_id: int
+    status: int
+    fee: Decimal
+    balance: Decimal
+    distance: int | None
+
+
+class AbnormalOrderPublic(BaseModel):
+    """未结清异常订单（地图骑行界面横幅数据源）。
+
+    fee 按当前刻度实时重算（calc_ride_fee(start_time, end_time)）——演示模式
+    切换后欠费金额随当前刻度变化，与结清扣款同一事实源。
+    """
+
+    order_id: int
+    bike_id: int
+    start_time: datetime
+    end_time: datetime
+    fee: Decimal
+
+# ============================================================
 # Stats（工单 11）
 # ============================================================
 class BikeStatusBreakdown(BaseModel):

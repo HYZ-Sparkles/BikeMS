@@ -1,9 +1,15 @@
-"""订单路由：``/orders`` 开锁 / 进行中订单恢复 / 轨迹上报（工单 05）。
+"""订单路由：``/orders`` 开锁 / 进行中订单恢复 / 轨迹上报（工单 05）；
+关锁结算与异常订单（工单 06）。
 
 开锁走存储过程 ``start_ride``（插入进行中订单 + 车辆置骑行中），五项业务校验由
 trg_orders_before_insert 触发器在 INSERT 前完成，触发器 RAISE（P0001）翻译为
 400 + 异常原文；并发重复开锁（同人/同车）由唯一部分索引兜底（23505），按约束名
 映射 409 文案。
+
+关锁 / 结清走 ``end_ride``（sql/procedures.sql）：手动关锁 auto=FALSE 提交终点
+位置；异常订单结清复用同一过程（忽略位置参数，按已记录终点重算费用）。过程内
+业务拒绝（余额不足等）同为 P0001 → 400 原文；路由层先做存在 / 本人 / 状态预检
+（404 / 403 / 409），过程内检查只作并发兜底。
 
 轨迹 JSON 结构（ADR 0003，存 orders.track JSONB；models.py 不描述结构）：
     [[x, y, "ts"], ...]
@@ -25,7 +31,10 @@ from bikems.core import get_current_user
 from bikems.database import get_db
 from bikems.models import Order, User
 from bikems.schemas import (
+    AbnormalOrderPublic,
+    LockRequest,
     OrderPublic,
+    SettlementResponse,
     TrackPointRequest,
     TrackReportResponse,
     UnlockRequest,
@@ -127,6 +136,114 @@ async def my_current_order(
 ) -> Order | None:
     """当前用户进行中订单（骑行面板重进恢复的数据源）；无则返回 null。"""
     return await _get_inprogress_order(db, user.user_id)
+
+
+@router.get("/me/abnormal", response_model=list[AbnormalOrderPublic])
+async def my_abnormal_orders(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[AbnormalOrderPublic]:
+    """我的未结清异常订单（地图骑行界面横幅数据源；欠费按当前刻度重算）。"""
+    rows = (
+        await db.execute(
+            text(
+                "SELECT order_id, bike_id, start_time, end_time,"
+                " calc_ride_fee(start_time, end_time) AS fee"
+                " FROM orders WHERE user_id = :uid AND status = 2 ORDER BY order_id"
+            ),
+            {"uid": user.user_id},
+        )
+    ).mappings().all()
+    return [AbnormalOrderPublic.model_validate(dict(r)) for r in rows]
+
+
+# ============================================================
+# 关锁结算与异常订单（工单 06）
+# ============================================================
+async def _get_my_order_for_transition(
+    db: AsyncSession, order_id: int, user_id: int, expected_status: int, conflict_detail: str
+) -> Order:
+    """关锁 / 结清前的存在 / 本人 / 状态预检（404 / 403 / 409）。
+
+    过程内的状态检查只作并发兜底（预检与 CALL 之间订单可能被并发结算）。
+    """
+    order = await db.get(Order, order_id)
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="订单不存在")
+    if order.user_id != user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅本人订单可操作")
+    if order.status != expected_status:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=conflict_detail)
+    return order
+
+
+async def _execute_end_ride(
+    db: AsyncSession, order_id: int, end_x: float | None, end_y: float | None, *, auto: bool
+) -> SettlementResponse:
+    """调用结算过程并组装响应：fee 取过程返回值，状态 / 余额 / 距离回读一次。"""
+    try:
+        fee = (
+            await db.execute(
+                text("SELECT fee FROM end_ride(:oid, :x, :y, :ts, :auto)"),
+                {
+                    "oid": order_id,
+                    "x": end_x,
+                    "y": end_y,
+                    "ts": utcnow_naive(),
+                    "auto": auto,
+                },
+            )
+        ).scalar_one()
+        row = (
+            await db.execute(
+                text(
+                    "SELECT o.status, o.distance, u.balance FROM orders o"
+                    " JOIN users u ON u.user_id = o.user_id WHERE o.order_id = :oid"
+                ),
+                {"oid": order_id},
+            )
+        ).mappings().one()
+    except DBAPIError as exc:
+        await db.rollback()  # 放弃整个事务，连接归还前必须清干净
+        # 过程内业务拒绝（余额不足 / 并发已结算等）：detail 用异常原文
+        if getattr(exc.orig, "sqlstate", None) == "P0001":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=_pg_message(exc)
+            ) from None
+        raise
+    await db.commit()
+    return SettlementResponse(order_id=order_id, fee=fee, **dict(row))
+
+
+@router.post("/{order_id}/lock", response_model=SettlementResponse)
+async def lock(
+    order_id: int,
+    req: LockRequest,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SettlementResponse:
+    """手动关锁：提交终点位置结束骑行。
+
+    余额足够自动扣款、记消费流水、订单已完成；不足则订单转异常挂起、不扣款、
+    车辆即时释放（ADR 0004）——fee 字段即欠费金额。
+    """
+    await _get_my_order_for_transition(db, order_id, user.user_id, 0, "订单不在进行中，无法关锁")
+    return await _execute_end_ride(db, order_id, req.x, req.y, auto=False)
+
+
+@router.post("/{order_id}/settle", response_model=SettlementResponse)
+async def settle(
+    order_id: int,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> SettlementResponse:
+    """主动结算异常订单（充值后）：扣款、记消费流水、订单转已完成。
+
+    复用 end_ride 的 status=2 分支（位置参数忽略，按已记录终点重算费用）；
+    余额仍不足由过程拒绝（400 具体原因）。
+    """
+    await _get_my_order_for_transition(db, order_id, user.user_id, 2, "订单不是待支付状态，无需结算")
+    return await _execute_end_ride(db, order_id, None, None, auto=False)
 
 
 @router.post("/{order_id}/track", response_model=TrackReportResponse)

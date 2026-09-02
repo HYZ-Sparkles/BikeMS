@@ -5,13 +5,17 @@ import { useSimStore } from '../../stores/sim'
 import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS, TRACK_MAX_POINTS } from '../../utils/ride'
 
 // 骑行面板（工单 05）：已骑时长 / 本地费用估算 / 轨迹上报状态。
-// 「结束骑行」按钮由工单 06 接入（底部留位）；模拟移动控件由工单 10 接入。
+// 「结束骑行」按钮（工单 06）：位置与地图归 RideView 管，点击只向上发 end 事件。
+// 模拟移动控件由工单 10 接入。
 const props = defineProps({
   // 进行中订单（开锁返回体或 GET /orders/me/current）：start_time / order_id 等
   order: { type: Object, required: true },
   // 已上报轨迹点数
   points: { type: Number, default: 0 },
+  // 关锁请求进行中（按钮 loading）
+  ending: { type: Boolean, default: false },
 })
+const emit = defineEmits(['end'])
 
 const sim = useSimStore()
 
@@ -80,8 +84,9 @@ const reportIntervalText = computed(() =>
       </div>
     </div>
     <div class="hint">轨迹{{ reportIntervalText }}上报一点，上限 {{ TRACK_MAX_POINTS }} 点后停止追加。</div>
-    <!-- 工单 06：结束骑行按钮接入位（布局预留） -->
-    <div class="end-slot"></div>
+    <div class="end-slot">
+      <el-button type="danger" :loading="ending" @click="emit('end')">结束骑行</el-button>
+    </div>
   </div>
 </template>
 
@@ -126,7 +131,7 @@ const reportIntervalText = computed(() =>
   line-height: 1.5;
 }
 .end-slot {
-  min-height: 48px; /* 工单 06：结束骑行按钮位 */
+  padding-top: 14px;
   border-top: 1px dashed var(--el-border-color-lighter);
 }
 </style>

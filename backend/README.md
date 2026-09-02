@@ -18,11 +18,11 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `sql/schema.sql` | 表结构（幂等 DROP+CREATE，随工单充实；11：faults 立表——业务流与触发器在工单 08） |
 | `sql/seed.sql` | 配置种子（幂等 upsert）：app_config 四项时间刻度 + app_state 复位正常模式 |
 | `sql/triggers.sql` | 触发器（随工单充实；05：开锁五项校验 `trg_orders_before_insert`，任一不过给具体中文原因，并发竞态由唯一部分索引兜底） |
-| `sql/procedures.sql` | 存储过程/函数（随工单充实；02：充值 recharge；04：`get_config(key)` 按模式解析刻度生效值，缺行回退内置 normal 默认；05：`nearby_bikes` 附近检索 + `start_ride` 开锁；11：`heatmap_data` 热力图百米格聚合） |
+| `sql/procedures.sql` | 存储过程/函数（随工单充实；02：充值 recharge；04：`get_config(key)` 按模式解析刻度生效值，缺行回退内置 normal 默认；05：`nearby_bikes` 附近检索 + `start_ride` 开锁；06：`calc_ride_fee` 计费规则唯一事实源 + `end_ride` 结算（手动关锁/auto/异常结清同一过程）+ `geo_distance_m` 球面距离；11：`heatmap_data` 热力图百米格聚合） |
 | `sql/views.sql` | 统计视图（随工单充实；11：`v_bike_status_summary` / `v_daily_stats`；13：`v_user_ride_stats`；车辆使用频率直接查 bikes 表不建视图） |
 | `scripts/` | 运维脚本（`init_db.py` 一键重建+导入+管理员；`register_admin.py` 单独注册/重置管理员） |
 
-## 已实现接口（工单 01/02/04/05/11/13）
+## 已实现接口（工单 01/02/04/05/06/11/13）
 
 - `POST /api/v1/auth/register` 注册（用户名 3~20 全局唯一、密码 ≥6；仅普通用户；重复 409）
 - `POST /api/v1/auth/login` 登录（JWT 24h，更新 last_login）
@@ -37,6 +37,9 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `POST /api/v1/orders/unlock` 开锁（CALL start_ride：订单进行中 + 车辆骑行中；触发器五项校验 P0001→400 原因原文；并发重复 23505→409 按约束名给文案）
 - `GET /api/v1/orders/me/current` 当前用户进行中订单（重进恢复数据源；无则 null）
 - `POST /api/v1/orders/{order_id}/track` 轨迹单点上报（JSONB 追加 `[x, y, ts]` 三元组、服务端 naive UTC、单订单 2000 点上限静默停止；404/403/409）
+- `POST /api/v1/orders/{order_id}/lock` 手动关锁（提交终点位置 → `end_ride` auto=FALSE：计费 `calc_ride_fee` 按当前刻度、余额足够扣款+记消费流水+订单已完成，不足转异常待支付不扣款、车辆即时释放定格终点；免费窗口产生 0 元流水；404/403/409 预检，P0001→400 原文）
+- `GET /api/v1/orders/me/abnormal` 我的未结清异常订单（横幅数据源；欠费 `calc_ride_fee(start,end)` 按当前刻度实时重算）
+- `POST /api/v1/orders/{order_id}/settle` 主动结算异常订单（充值后复用 `end_ride` status=2 分支：扣款+记流水+转已完成；余额仍不足 400 具体原因）
 - `GET /api/v1/stats/overview` 运营总览（管理员；用户数、车辆四态分布、今日/累计订单、充值与消费总额、待处理报修）
 - `GET /api/v1/stats/daily?start_date&end_date` 每日订单统计（管理员；按日订单量 + 收入双指标，读 v_daily_stats，收入=消费流水口径）
 - `GET /api/v1/stats/heatmap?kind=start|end&start_date&end_date` 骑行热力图（管理员；起/终点切换，百米格聚合 weight，日期可选）
@@ -47,7 +50,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 
 ## 测试基座
 
-- **单一接缝：HTTP API**（FastAPI TestClient + 真实 PostgreSQL）。只测响应与可观察的库状态（导入回归允许直接查库）。
+- **单一接缝：HTTP API**（FastAPI TestClient + 真实 PostgreSQL）。只测响应与可观察的库状态（导入回归允许直接查库）。唯一例外：尚无 HTTP 入口的存储过程程序化接缝允许直连 `SELECT`/`CALL` 验证契约（如工单 06 `end_ride` 的 `auto=TRUE`，供工单 07 watchdog/强制结束复用），接入 HTTP 后应回归 HTTP 断言。
 - 隔离：session 开始经 `sql_scripts.apply_all` 按序执行 `sql/` 脚本（schema → seed → 触发器 → 存储过程 → 视图，缺文件跳过）幂等重建；每个测试前 `TRUNCATE ... RESTART IDENTITY CASCADE` 业务表 + 重放 `seed.sql` 复位配置（app_config/app_state 是配置不是业务数据，不 TRUNCATE）。共享测试辅助在 `tests/helpers.py`（注册/登录/请求头/直连查库 `db_execute`/`db_fetch`/`db_fetchval`）。
 - ⚠️ 测试会清空 `DATABASE_URL` 指向库的业务表。要专用测试库：`DATABASE_URL=postgresql+asyncpg://... uv run pytest`（需该账号有 CREATEDB 权限先建库）。
 
@@ -69,6 +72,6 @@ init_db 导入口径（工单 03）：清洗丢弃「终点哨兵（120.487, 31.
 
 - **新表**：`sql/schema.sql` 加 DDL → `models.py` 加模型 → `tests/conftest.py` 的 `_TRUNCATE_TABLES` 加表名（配置类表如 app_config/app_state 例外：不建 ORM 模型——读写走 SQL（`get_config` / 单行 upsert），不进 `_TRUNCATE_TABLES` 而是进 `seed.sql` 每测复位）
 - **新路由**：`routers/` 新文件 → `routers/__init__.py` 聚合；权限用 `Depends(require_admin)`
-- **新请求/响应类型**：加到 `schemas.py`，命名 `XxxRequest` / `XxxPublic`
+- **新请求/响应类型**：加到 `schemas.py`，命名 `XxxRequest` / `XxxPublic` / `XxxResponse`（响应用体/分页体时后两者）
 - **时间**：一律 `timeutil.utcnow_naive()`，与 JWT iat 严格可比
 - **业务时间常量**（触发器/存储过程里）：一律 `get_config('free_duration' | 'billing_unit' | 'stationary_timeout' | 'watchdog_interval')` 取生效值，禁止写字面量；单价/位移阈值(30m)/轨迹上限(2000) 保持代码字面量
