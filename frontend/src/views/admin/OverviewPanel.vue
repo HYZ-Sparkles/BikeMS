@@ -44,8 +44,10 @@ async function fetchDaily() {
   dailyChart?.setOption(
     {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['订单量', '收入（元）'] },
-      grid: { left: 56, right: 56, top: 48, bottom: 40 },
+      // 图例独立占顶部一行（top 8），绘图区从 72 起：与双 y 轴的轴名称
+      // （也渲染在网格上方）彻底分层，不再互相压盖
+      legend: { data: ['订单量', '收入（元）'], top: 8 },
+      grid: { left: 64, right: 64, top: 72, bottom: 40 },
       xAxis: { type: 'category', data: items.map((i) => i.day) },
       // 左轴订单量（整数刻度），右轴收入（元）
       yAxis: [
@@ -96,6 +98,7 @@ const heatRange = ref(null)
 const heatLoading = ref(false)
 const mapEl = ref(null)
 const mapError = ref(false)
+const heatPeak = ref(0) // 当前筛选范围内单格最大订单数（图例峰值标注）
 let amapInstance = null // AMap.Map 实例
 let heatLayer = null // AMap.HeatMap 热力图层
 
@@ -111,6 +114,7 @@ async function fetchHeatmap() {
     const items = data.items ?? []
     // 权重最大值作为热力标定上限；全空时给 1 避免 0 上限
     const max = Math.max(...items.map((i) => i.weight), 1)
+    heatPeak.value = max
     heatLayer?.setDataSet({
       data: items.map((i) => ({ lng: i.x, lat: i.y, count: i.weight })),
       max,
@@ -224,20 +228,23 @@ onUnmounted(() => {
       </el-col>
     </el-row>
 
-    <!-- 每日订单统计：双 y 轴（柱 = 订单量、线 = 收入），日期范围可清空 = 全量 -->
+    <!-- 每日订单统计：双 y 轴（柱 = 订单量、线 = 收入），日期范围可清空 = 全量。
+         两块卡片的头部结构保持一致（标题 + .filters 右对齐），日期选择框左右边缘对齐 -->
     <el-card shadow="never" class="section">
       <template #header>
         <div class="section-header">
           <span>每日订单统计</span>
-          <el-date-picker
-            v-model="dailyRange"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            clearable
-          />
+          <div class="filters">
+            <el-date-picker
+              v-model="dailyRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              range-separator="至"
+              start-placeholder="开始日期"
+              end-placeholder="结束日期"
+              clearable
+            />
+          </div>
         </div>
       </template>
       <div ref="dailyChartEl" class="chart" />
@@ -249,7 +256,7 @@ onUnmounted(() => {
         <div class="section-header">
           <span>骑行热力图</span>
           <div class="filters">
-            <el-radio-group v-model="heatKind" size="small">
+            <el-radio-group v-model="heatKind">
               <el-radio-button value="start">起点</el-radio-button>
               <el-radio-button value="end">终点</el-radio-button>
             </el-radio-group>
@@ -267,6 +274,14 @@ onUnmounted(() => {
       </template>
       <div v-show="!mapError" v-loading="heatLoading" class="map">
         <div ref="mapEl" class="map-inner" />
+        <!-- 图例：渐变带与热力图层 gradient 配置同一组颜色停靠点 -->
+        <div class="heat-legend">
+          <span class="legend-title">订单{{ heatKind === 'start' ? '起点' : '终点' }}密度</span>
+          <span class="legend-min">少</span>
+          <span class="legend-bar"></span>
+          <span class="legend-max">多</span>
+          <span class="legend-note">颜色 = 约 100 米网格内订单数（当前范围峰值 {{ heatPeak }} 单/格）</span>
+        </div>
       </div>
       <el-empty v-if="mapError" description="地图加载失败，请检查高德 Key 配置" />
     </el-card>
@@ -274,6 +289,12 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 等高对齐：卡片填满所在列，行内最高者（车辆卡的副文本）定高，
+   其余卡片随行拉伸，不再参差 */
+.stat-card {
+  height: 100%;
+}
+
 .stat-card .stat-label {
   color: #909399;
   font-size: 13px;
@@ -301,6 +322,7 @@ onUnmounted(() => {
   justify-content: space-between;
 }
 
+/* 两块统计卡片的筛选区同一结构同一间距：右侧日期选择框左右边缘互相对齐 */
 .section-header .filters {
   align-items: center;
   display: flex;
@@ -314,12 +336,51 @@ onUnmounted(() => {
 
 .map {
   height: 440px;
+  position: relative;
   width: 100%;
 }
 
-/* 高德地图需要真实占位高度的内部容器 */
+/* 高德地图需要真实占位高度的内部容器；底部渐变条让出空间 */
 .map-inner {
-  height: 100%;
+  height: calc(100% - 28px);
   width: 100%;
+}
+
+/* 热力图例：叠在地图左下角，半透明底避免压住路网 */
+.heat-legend {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  z-index: 1; /* AMap 控件层之下、地图之上 */
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  color: #606266;
+}
+
+.legend-title {
+  font-weight: 600;
+}
+
+/* 渐变带与 heatLayer 的 gradient 停靠点一致（0.3/0.5/0.7/0.9 → 30/50/70/90%） */
+.legend-bar {
+  width: 90px;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(
+    to right,
+    blue 30%,
+    green 50%,
+    yellow 70%,
+    red 90%
+  );
+}
+
+.legend-note {
+  color: #909399;
 }
 </style>
