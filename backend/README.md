@@ -13,6 +13,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `bikems/schemas.py` | Pydantic 请求/响应模型（金额 Decimal 经 JSON 序列化为字符串，前端直接展示） |
 | `bikems/routers/` | 业务路由，`__init__.py` 聚合挂载到 `/api/v1` |
 | `bikems/timeutil.py` | **全库时间约定：naive UTC**（DB 服务器时区为 +08，落库时间必须由应用层写入，禁止依赖 DB `now()`） |
+| `bikems/watchdog.py` | 自动锁车后台任务（工单 07）：lifespan 挂载，扫描间隔经 `get_config` 每秒重读（模式切换 1 秒内生效）；静止判定 = 累计锚点位移 ≥30 米重新起算（`last_movement_time` 供管理端列表共用），超时调 `end_ride(auto=TRUE)` |
 | `bikems/sql_scripts.py` | SQL 脚本装载：schema → seed → 触发器 → 存储过程 → 视图按序执行，缺文件跳过（init_db 与测试基座共用；`seed_sql()` 供每测复位配置） |
 | `bikems/initdb.py` | 一键重建 + 摩拜采样历史导入（清洗、派生 users/bikes、序列推进；工单 03） |
 | `sql/schema.sql` | 表结构（幂等 DROP+CREATE，随工单充实；11：faults 立表——业务流与触发器在工单 08） |
@@ -22,7 +23,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `sql/views.sql` | 统计视图（随工单充实；11：`v_bike_status_summary` / `v_daily_stats`；13：`v_user_ride_stats`；车辆使用频率直接查 bikes 表不建视图） |
 | `scripts/` | 运维脚本（`init_db.py` 一键重建+导入+管理员；`register_admin.py` 单独注册/重置管理员） |
 
-## 已实现接口（工单 01/02/04/05/06/11/13）
+## 已实现接口（工单 01/02/04/05/06/07/09/11/13）
 
 - `POST /api/v1/auth/register` 注册（用户名 3~20 全局唯一、密码 ≥6；仅普通用户；重复 409）
 - `POST /api/v1/auth/login` 登录（JWT 24h，更新 last_login）
@@ -40,6 +41,12 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `POST /api/v1/orders/{order_id}/lock` 手动关锁（提交终点位置 → `end_ride` auto=FALSE：计费 `calc_ride_fee` 按当前刻度、余额足够扣款+记消费流水+订单已完成，不足转异常待支付不扣款、车辆即时释放定格终点；免费窗口产生 0 元流水；404/403/409 预检，P0001→400 原文）
 - `GET /api/v1/orders/me/abnormal` 我的未结清异常订单（横幅数据源；欠费 `calc_ride_fee(start,end)` 按当前刻度实时重算）
 - `POST /api/v1/orders/{order_id}/settle` 主动结算异常订单（充值后复用 `end_ride` status=2 分支：扣款+记流水+转已完成；余额仍不足 400 具体原因）
+- `GET /api/v1/orders/me/last` 最近一单（任意状态；工单 07——订单被系统结束后骑行面板拉结算结果：fee 已完成=实付流水、异常=按当前刻度重算、进行中 null；无订单 null）
+- `GET /api/v1/orders/me/history` 我的骑行记录（工单 09：start_time 倒序分页 + 日期筛选 naive UTC 含当天；fee 口径同上）
+- `GET /api/v1/orders/{order_id}` 订单详情含 track 与起终点（工单 09 回放数据源；本人或管理员，404/403；track 单订单最多 2000 点故不进列表）
+- `POST /api/v1/admin/orders/{order_id}/force-end` 强制结束进行中订单（工单 07：走与自动锁车相同的 `end_ride auto=TRUE` 路径；404/409 预检）
+- `GET /api/v1/admin/orders/ongoing` 进行中订单列表（工单 07：用户/车辆/开始时间/最后位移时间——与 watchdog 同一静止判定口径）
+- `GET /api/v1/admin/bikes/{bike_id}/orders` 车辆骑行历史（工单 09：仅管理员；行含 username 与 has_track，倒序分页；车辆不存在 404）
 - `GET /api/v1/stats/overview` 运营总览（管理员；用户数、车辆四态分布、今日/累计订单、充值与消费总额、待处理报修）
 - `GET /api/v1/stats/daily?start_date&end_date` 每日订单统计（管理员；按日订单量 + 收入双指标，读 v_daily_stats，收入=消费流水口径）
 - `GET /api/v1/stats/heatmap?kind=start|end&start_date&end_date` 骑行热力图（管理员；起/终点切换，百米格聚合 weight，日期可选）
@@ -53,6 +60,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - **单一接缝：HTTP API**（FastAPI TestClient + 真实 PostgreSQL）。只测响应与可观察的库状态（导入回归允许直接查库）。唯一例外：尚无 HTTP 入口的存储过程程序化接缝允许直连 `SELECT`/`CALL` 验证契约（如工单 06 `end_ride` 的 `auto=TRUE`，供工单 07 watchdog/强制结束复用），接入 HTTP 后应回归 HTTP 断言。
 - 隔离：session 开始经 `sql_scripts.apply_all` 按序执行 `sql/` 脚本（schema → seed → 触发器 → 存储过程 → 视图，缺文件跳过）幂等重建；每个测试前 `TRUNCATE ... RESTART IDENTITY CASCADE` 业务表 + 重放 `seed.sql` 复位配置（app_config/app_state 是配置不是业务数据，不 TRUNCATE）。共享测试辅助在 `tests/helpers.py`（注册/登录/请求头/直连查库 `db_execute`/`db_fetch`/`db_fetchval`）。
 - ⚠️ 测试会清空 `DATABASE_URL` 指向库的业务表。要专用测试库：`DATABASE_URL=postgresql+asyncpg://... uv run pytest`（需该账号有 CREATEDB 权限先建库）。
+- watchdog 后台任务随每个 TestClient 生命周期启停（正常刻度 600 秒静止超时不干扰既有用例）；自动锁车用例把刻度调成秒级（静止 3 秒 / 间隔 1 秒）后轮询测试库等触发（见 test_watchdog_api.py）。
 
 # 复用方法
 

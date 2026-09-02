@@ -1,6 +1,6 @@
 # 09：骑行记录与轨迹回放
 
-Status: ready-for-agent
+Status: ready-for-human
 
 **要建什么：** 用户能回顾历史骑行。用户管理界面「骑行记录」：按时间倒序、支持日期筛选、分页；每条含起止时间、时长、距离、费用与订单状态；点开单条在地图上回放——运行期订单按轨迹点回放，导入的历史订单（无轨迹）按起终点连线展示。管理员可查看任意车辆的骑行历史（谁在何时骑过、路线），普通用户不可见。
 
@@ -9,3 +9,7 @@ Status: ready-for-agent
 - [ ] 列表字段完整，倒序、日期筛选、分页正确
 - [ ] 有轨迹订单在地图上按轨迹回放；无轨迹历史订单展示起终点连线
 - [ ] 车辆骑行历史仅管理员可见，包含导入的历史订单与运行期订单
+
+## Comments
+
+- 2026-09-02 实现 + 集成验证完成（与工单 07 并行一波，共享文件均追加式合入）。后端：`/orders/me/history`（start_time 倒序 + 日期筛选，日期口径照抄交易流水 naive UTC 含当天；fee=已结束订单 calc_ride_fee 实时算、进行中 NULL，与 /me/abnormal 同口径——导入历史订单无流水，此为唯一可推导口径）；`/orders/{order_id}` 详情含 track 与起终点坐标（本人或管理员，回放数据源，费用表达式三端点共用）；`/admin/bikes/{bike_id}/orders` 车辆骑行历史（仅管理员，行含 username 与 has_track=track IS NOT NULL 区分回放样式，列表不回传 track 本体防 2000 点爆列表）。前端：ProfileView「骑行记录」卡（倒序/日期筛选/分页，行操作回放）；TrackReplayDialog 有轨迹画完整折线可沿轨迹插值播放、无轨迹（导入历史订单 ADR 0003）画起终点虚线连线，关闭即 destroy 地图；管理端 StatsPanel 车辆使用频率行操作「骑行历史」弹窗（BikeOrderHistoryDialog）列该车全部订单后逐单回放。订单状态/时长展示口径落 `utils/order.js`（format.js 只读）。验收 3 条全部有测试（test_history_api.py 9 项）；全量 108 passed。

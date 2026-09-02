@@ -1,6 +1,6 @@
 # 07：自动锁车与强制结束
 
-Status: ready-for-agent
+Status: ready-for-human
 
 **要建什么：** 进行中订单不再可能永久卡死。watchdog 后台任务随应用启动，按当前模式对应的间隔扫描进行中订单：轨迹尾点超过静止超时没有 30 米以上有效位移即调用结算存储过程（auto），end_time 取触发时刻（静止等待照常计费）、车辆定格为尾点、余额不足转异常、total_rides 照常 +1；位移发生则重新计时。管理后台新增「进行中订单」列表（用户、车辆、开始时间、已持续时长、最后位移时间）与强制结束操作（调用同一结算过程）。
 
@@ -10,3 +10,7 @@ Status: ready-for-agent
 - [ ] 静止期间出现 30 米以上位移则重新计时不触发
 - [ ] 管理员强制结束走与自动锁车相同的结算路径，结果一致
 - [ ] 前端骑行面板在订单被系统结束后正确收起并展示结算结果
+
+## Comments
+
+- 2026-09-02 实现 + 集成验证完成（与工单 09 并行一波，共享文件追加式合入）。后端：`bikems/watchdog.py` 后台任务（main.py lifespan 挂载/关闭取消）扫描全部进行中订单——静止判定用「累计锚点」：自上一锚点位移 ≥30 米（代码字面量）即视为有效位移并重算计时（锚点初值=开锁位置，无轨迹视为自开锁起静止；逐点差分在 1 秒/点上报节奏下永远看不到 30 米阈值，故用累计口径），超时调 `end_ride(auto=TRUE)`（end_time=触发时刻、车定格尾点、余额不足转异常、total_rides +1，全在 06 的既有过程内）；扫描间隔经 `get_config` 每秒重读（睡眠 0.5 秒切片），模式切换/改刻度 1 秒内生效，单笔结算失败（并发被手动关锁）回滚后继续其余订单。接口：`GET /admin/orders/ongoing`（用户/车辆/开始时间/最后位移时间——复用 `last_movement_time` 同一判定）、`POST /admin/orders/{id}/force-end`（复用 orders 的 `_execute_end_ride`，与自动锁车同一 CALL）、`GET /orders/me/last`（最近一单结算结果：fee 已完成=实付流水、异常=当前刻度重算）。前端：RideView 订单看护轮询（5 秒/模拟 2 秒 silent）发现 current 为 null 即收起面板、拉 me/last 弹结算结果（order_id 比对防串台）并刷新异常横幅；轨迹上报 409 立即触发核对且改 silent 防误导报错；管理后台「进行中订单」tab（OngoingOrdersPanel：已持续时长跳动 + 最后位移时间 + 强制结束确认弹窗，10 秒自动刷新）；`parseNaiveUtc`/`formatClock` 下沉 utils/format.js 与 RidePanel 共用。验收前 3 条有测试（test_watchdog_api.py 7 项：秒级刻度真实触发、位移重置计时、欠费转异常、强制结束一致性、列表与预检、me/last），第 4 条按 spec 前端手工验证（npm build 通过）：建议演示路径——模拟模式开启后开锁→上报一点→保持不动约 1 分钟看面板自动收起与扣款提示。全量 108 passed。
