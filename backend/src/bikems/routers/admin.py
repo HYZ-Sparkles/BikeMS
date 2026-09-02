@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bikems.core import require_admin
 from bikems.database import get_db
 from bikems.models import Bike, Order, User
-from bikems.routers.orders import _execute_end_ride
+from bikems.routers.orders import FEE_ENDED_SQL, execute_end_ride
 from bikems.routers.users import paginate_transactions
 from bikems.schemas import (
     AdminBikeOrderItem,
@@ -238,7 +238,7 @@ async def force_end_order(
     """强制结束进行中订单：走与自动锁车相同的结算路径（end_ride auto=TRUE）。
 
     终点取轨迹尾点（无轨迹回退起点）、end_time 取触发时刻、余额不足转异常；
-    与手动关锁 / watchdog / 异常结清共用 _execute_end_ride 的调用与翻译。
+    与手动关锁 / watchdog / 异常结清共用 execute_end_ride 的调用与翻译。
     """
     order = await db.get(Order, order_id)
     if order is None:
@@ -249,7 +249,7 @@ async def force_end_order(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="订单不在进行中，无法强制结束"
         )
-    return await _execute_end_ride(db, order_id, None, None, auto=True)
+    return await execute_end_ride(db, order_id, None, None, auto=True)
 
 
 # ============================================================
@@ -285,8 +285,7 @@ async def bike_orders(
             text(
                 "SELECT u.username, o.order_id, o.status, o.start_time, o.end_time,"
                 " o.distance,"
-                " CASE WHEN o.end_time IS NULL THEN NULL"
-                "      ELSE calc_ride_fee(o.start_time, o.end_time) END AS fee,"
+                f" {FEE_ENDED_SQL} AS fee,"
                 " (o.track IS NOT NULL) AS has_track"
                 " FROM orders o JOIN users u ON u.user_id = o.user_id"
                 " WHERE o.bike_id = :bid"

@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 
 import AppHeader from '../components/AppHeader.vue'
 import TrackReplayDialog from '../components/history/TrackReplayDialog.vue'
+import { useTrackReplay } from '../components/history/useTrackReplay'
 import { authApi } from '../api/auth'
 import { historyApi } from '../api/history'
 import { usersApi } from '../api/users'
@@ -176,14 +177,8 @@ function onRideQueryChange() {
   loadRideHistory()
 }
 
-// 回放：列表不含轨迹，点开时取订单详情（含 track 与起终点坐标）再开弹窗
-const replayVisible = ref(false)
-const replayOrder = ref(null)
-async function openReplay(row) {
-  const { data } = await historyApi.orderDetail(row.order_id)
-  replayOrder.value = data
-  replayVisible.value = true
-}
+// 回放弹窗：打开时按订单 id 拉详情（含 track 与起终点坐标）再开弹窗
+const { replayVisible, replayOrder, openReplay } = useTrackReplay()
 </script>
 
 <template>

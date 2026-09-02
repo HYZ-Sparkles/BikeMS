@@ -216,7 +216,7 @@ async def _get_my_order_for_transition(
     return order
 
 
-async def _execute_end_ride(
+async def execute_end_ride(
     db: AsyncSession, order_id: int, end_x: float | None, end_y: float | None, *, auto: bool
 ) -> SettlementResponse:
     """调用结算过程并组装响应：fee 取过程返回值，状态 / 余额 / 距离回读一次。"""
@@ -267,7 +267,7 @@ async def lock(
     车辆即时释放（ADR 0004）——fee 字段即欠费金额。
     """
     await _get_my_order_for_transition(db, order_id, user.user_id, 0, "订单不在进行中，无法关锁")
-    return await _execute_end_ride(db, order_id, req.x, req.y, auto=False)
+    return await execute_end_ride(db, order_id, req.x, req.y, auto=False)
 
 
 @router.post("/{order_id}/settle", response_model=SettlementResponse)
@@ -282,7 +282,7 @@ async def settle(
     余额仍不足由过程拒绝（400 具体原因）。
     """
     await _get_my_order_for_transition(db, order_id, user.user_id, 2, "订单不是待支付状态，无需结算")
-    return await _execute_end_ride(db, order_id, None, None, auto=False)
+    return await execute_end_ride(db, order_id, None, None, auto=False)
 
 
 @router.post("/{order_id}/track", response_model=TrackReportResponse)
@@ -363,11 +363,11 @@ async def report_track(
 # ============================================================
 # 骑行记录与轨迹回放（工单 09）
 # ============================================================
-# 已结束订单的费用表达式（工单 09 三个查询共用）：异常待支付与已完成都按
-# calc_ride_fee(start_time, end_time) 实时算——与 /me/abnormal 横幅同口径
-# （导入的历史订单没有消费流水，这是唯一可推导口径）；进行中（end_time 为
-# NULL）不产生费用，直接给 NULL 避免白算。
-_FEE_ENDED_SQL = (
+# 已结束订单的费用表达式（工单 09 起本模块与 admin 车辆历史查询共用）：异常
+# 待支付与已完成都按 calc_ride_fee(start_time, end_time) 实时算——与
+# /me/abnormal 横幅同口径（导入的历史订单没有消费流水，这是唯一可推导口径）；
+# 进行中（end_time 为 NULL）不产生费用，直接给 NULL 避免白算。
+FEE_ENDED_SQL = (
     "CASE WHEN end_time IS NULL THEN NULL"
     " ELSE calc_ride_fee(start_time, end_time) END"
 )
@@ -404,7 +404,7 @@ async def my_ride_history(
         await db.execute(
             text(
                 "SELECT order_id, bike_id, status, start_time, end_time, distance,"
-                f" {_FEE_ENDED_SQL} AS fee"
+                f" {FEE_ENDED_SQL} AS fee"
                 f" FROM orders WHERE {where}"
                 " ORDER BY start_time DESC, order_id DESC LIMIT :limit OFFSET :offset"
             ),
@@ -434,7 +434,7 @@ async def order_detail(
         await db.execute(
             text(
                 "SELECT o.*,"
-                f" {_FEE_ENDED_SQL} AS fee"
+                f" {FEE_ENDED_SQL} AS fee"
                 " FROM orders o WHERE o.order_id = :oid"
             ),
             {"oid": order_id},

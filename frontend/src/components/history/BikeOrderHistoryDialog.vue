@@ -8,6 +8,7 @@ import { historyApi } from '../../api/history'
 import { formatDistance, formatTime } from '../../utils/format'
 import { ORDER_STATUS_META, orderDurationText } from '../../utils/order'
 import TrackReplayDialog from './TrackReplayDialog.vue'
+import { useTrackReplay } from './useTrackReplay'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -56,13 +57,7 @@ function onPageResize() {
 // ============================================================
 // 单条回放：取订单详情（含轨迹）传给回放弹窗
 // ============================================================
-const replayVisible = ref(false)
-const replayOrder = ref(null)
-async function openReplay(row) {
-  const { data } = await historyApi.orderDetail(row.order_id)
-  replayOrder.value = data
-  replayVisible.value = true
-}
+const { replayVisible, replayOrder, openReplay } = useTrackReplay()
 </script>
 
 <template>
