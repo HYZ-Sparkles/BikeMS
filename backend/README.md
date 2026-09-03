@@ -23,7 +23,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 | `sql/views.sql` | 统计视图（随工单充实；11：`v_bike_status_summary` / `v_daily_stats`；13：`v_user_ride_stats`；08：`v_pending_faults` 待处理故障列表（联报修人/车辆信息）；车辆使用频率直接查 bikes 表不建视图） |
 | `scripts/` | 运维脚本（`init_db.py` 一键重建+导入+管理员；`register_admin.py` 单独注册/重置管理员） |
 
-## 已实现接口（工单 01/02/04/05/06/07/08/09/11/13）
+## 已实现接口（工单 01/02/04/05/06/07/08/09/11/12/13）
 
 - `POST /api/v1/auth/register` 注册（用户名 3~20 全局唯一、密码 ≥6；仅普通用户；重复 409）
 - `POST /api/v1/auth/login` 登录（JWT 24h，更新 last_login）
@@ -48,6 +48,7 @@ FastAPI + SQLModel + asyncpg + PostgreSQL，uv 管理，Python 3.13，src 布局
 - `POST /api/v1/admin/orders/{order_id}/force-end` 强制结束进行中订单（工单 07：走与自动锁车相同的 `end_ride auto=TRUE` 路径；404/409 预检）
 - `GET /api/v1/admin/orders/ongoing` 进行中订单列表（工单 07：用户/车辆/开始时间/最后位移时间——与 watchdog 同一静止判定口径）
 - `GET /api/v1/admin/bikes/{bike_id}/orders` 车辆骑行历史（工单 09：仅管理员；行含 username 与 has_track，倒序分页；车辆不存在 404）
+- `GET /api/v1/admin/bikes/monitor?status=` 车辆监控点位（工单 12：仅管理员；`[{bike_id, status, x, y}]` 四列精简——全量 7.9 万行进响应。位置口径：骑行中（status=1）=进行中订单轨迹尾点（未上报回退订单起点，再回退定格位置兜底），其余状态=bikes.current_x/current_y（最近一次骑行终点）；`?status=1` 供前端轮询只拉骑行中的极少量行；一条 SQL LEFT JOIN LATERAL，LATERAL 内带 b.status=1 谓词使非骑行车零订单扫描。状态越界 422；未登录 401 / 普通用户 403）
 - `GET /api/v1/stats/overview` 运营总览（管理员；用户数、车辆四态分布、今日/累计订单、充值与消费总额、待处理报修）
 - `GET /api/v1/stats/daily?start_date&end_date` 每日订单统计（管理员；按日订单量 + 收入双指标，读 v_daily_stats，收入=消费流水口径）
 - `GET /api/v1/stats/heatmap?kind=start|end&start_date&end_date` 骑行热力图（管理员；起/终点切换，百米格聚合 weight，日期可选）
