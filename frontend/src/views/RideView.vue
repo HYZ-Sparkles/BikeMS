@@ -5,15 +5,17 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import AppHeader from '../components/AppHeader.vue'
 import RidePanel from '../components/ride/RidePanel.vue'
+import SimControls from '../components/ride/SimControls.vue'
+import { useSimMovement } from '../components/ride/useSimMovement'
 import { ridesApi } from '../api/rides'
 import { useSimStore } from '../stores/sim'
 import { loadAMap } from '../utils/amap'
 import { BIKE_STATUS_META, FAULT_TYPE_META, formatDistance, formatTime } from '../utils/format'
 import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
 
-// 地图骑行界面（工单 05/06）：左侧高德地图 + 右侧边栏（找车检索 / 骑行面板切换；
-// 异常订单横幅常驻边栏顶部）。坐标全程 GCJ-02：高德定位原生即 GCJ-02，与后端
-// 车辆 / 轨迹坐标一致，无需转换。
+// 地图骑行界面（工单 05/06/10）：左侧高德地图 + 右侧边栏（模拟模式 / 找车检索 /
+// 骑行面板切换；异常订单横幅常驻边栏顶部）。坐标全程 GCJ-02：高德定位原生即
+// GCJ-02，与后端车辆 / 轨迹坐标一致，无需转换。
 const sim = useSimStore()
 const router = useRouter()
 
@@ -34,6 +36,8 @@ async function initMap() {
   AMap = await loadAMap(['AMap.Geolocation', 'AMap.Scale'])
   map = new AMap.Map(mapEl.value, { zoom: 15, center: SHANGHAI_CENTER, viewMode: '2D' })
   map.addControl(new AMap.Scale())
+  // 模拟模式（工单 10）：开启时地图点击承担选点定位 / 设定目的地（见 onMapClick）
+  map.on('click', onMapClick)
   geolocation = new AMap.Geolocation({ enableHighAccuracy: true, timeout: 8000 })
   locate()
 }
@@ -43,18 +47,28 @@ function locate() {
     if (status !== 'complete' || !result.position) return // 定位失败保留默认视野
     lastPosition = [result.position.lng, result.position.lat]
     map.setCenter(lastPosition)
-    if (!meMarker) {
-      meMarker = new AMap.Marker({ position: lastPosition, title: '当前位置', anchor: 'center' })
-      map.add(meMarker)
-    } else {
-      meMarker.setPosition(lastPosition)
-    }
+    syncMeMarker(lastPosition)
   })
 }
 
-// 取「最新位置」：Geolocation 实测优先，拿不到（超时 / 拒绝授权）回退最近已知
+// 创建 / 移动「当前位置」标记：真实定位与模拟位置（工单 10）共用
+function syncMeMarker(pos) {
+  if (!map) return
+  if (!meMarker) {
+    meMarker = new AMap.Marker({ position: pos, title: '当前位置', anchor: 'center' })
+    map.add(meMarker)
+  } else {
+    meMarker.setPosition(pos)
+  }
+}
+
+// 取「最新位置」：模拟模式已选点时模拟位置即当前位置（选点定位不再走高德）；
+// 否则 Geolocation 实测优先，拿不到（超时 / 拒绝授权）回退最近已知
 // 位置——骑行上报不因单次定位失败而断流
 function currentPosition() {
+  if (sim.simMode && simPosition.value) {
+    return Promise.resolve(simPosition.value)
+  }
   return new Promise((resolve) => {
     if (!geolocation) {
       resolve(lastPosition)
@@ -166,6 +180,11 @@ function enterRiding(order) {
   currentOrder.value = order
   trackPoints.value = Array.isArray(order.track) ? [...order.track] : []
   reportedPoints.value = trackPoints.value.length
+  // 模拟模式下恢复进行中订单（重进界面 / 换窗口 / 刚开锁）：位置源从轨迹尾点
+  // 接管——否则回落到本机真实定位，会把异地坐标混进同一订单的模拟轨迹
+  if (sim.simMode) {
+    adoptSimPositionFromOrder()
+  }
   drawTrack()
   startReportTimer()
   startOrderWatch()
@@ -222,10 +241,19 @@ async function checkOrderEnded() {
   }
 }
 
-// 骑行中切换全局模拟模式：按新节奏重排上报定时器与订单看护轮询
+// 骑行中切换全局模拟模式：按新节奏重排上报定时器与订单看护轮询；
+// 关闭模拟时模拟位置与目的地作废（位置源立即回到高德定位并重新定位）；
+// 开启模拟时从轨迹尾点接管车辆（同 enterRiding 的恢复口径）
 watch(
   () => sim.simMode,
-  () => {
+  (on) => {
+    if (!on) {
+      resetSimMovement()
+      clearDestMarker()
+      locate()
+    } else if (currentOrder.value) {
+      adoptSimPositionFromOrder()
+    }
     if (currentOrder.value) {
       startReportTimer()
       startOrderWatch()
@@ -236,6 +264,9 @@ watch(
 async function reportTrackPoint() {
   const order = currentOrder.value
   if (!order || !map) return
+  // 模拟移动（工单 10）：每 tick 先沿目的地推进一步（速度 × 上报间隔）再上报
+  // 新位置——meMarker 随模拟位置变化延伸，轨迹线由下方 appended 分支延伸
+  tickSimMovement()
   const pos = await currentPosition()
   if (!pos) return
   try {
@@ -279,10 +310,96 @@ function exitRiding() {
   currentOrder.value = null
   trackPoints.value = []
   reportedPoints.value = 0
+  // 模拟移动收尾：清除目的地与标记（模拟位置保留——车停在落点，可继续演示检索）
+  clearDestination()
+  clearDestMarker()
   if (trackPolyline) {
     map.remove(trackPolyline)
     trackPolyline = null
   }
+}
+
+// ============================================================
+// 模拟模式（工单 10）：模拟位置源 + 目的地插值移动 + 控件编排。
+// 插值引擎在 components/ride/useSimMovement.js、控件在 SimControls.vue，
+// 这里只负责把它们接上地图与上报循环
+// ============================================================
+const {
+  position: simPosition,
+  speed: simSpeed,
+  moving: simMoving,
+  arrived: simArrived,
+  remainingM: simRemainingM,
+  setPosition: simSetPosition,
+  setDestination,
+  clearDestination,
+  reset: resetSimMovement,
+  tick: tickSimMovement,
+} = useSimMovement(() => {
+  // 到达目的地：定格原地继续上报，正好演示静止超时自动锁车（订单看护轮询收口）
+  ElMessage.success('已到达目的地，保持静止即可演示自动锁车')
+})
+
+// 模拟位置变化（选点 / 插值推进）同步「当前位置」标记
+watch(simPosition, (pos) => {
+  if (pos) syncMeMarker(pos)
+})
+
+// 模拟模式下把位置源接到车辆当前事实位置：轨迹尾点优先，无轨迹回退开锁起点
+// （恢复进行中订单 / 骑行中开启模拟时调用，见 enterRiding 与 simMode watch）
+function adoptSimPositionFromOrder() {
+  const pts = trackPoints.value
+  if (pts.length > 0) {
+    simSetPosition([pts[pts.length - 1][0], pts[pts.length - 1][1]])
+  } else if (currentOrder.value) {
+    const order = currentOrder.value
+    simSetPosition([order.start_location_x, order.start_location_y])
+  }
+}
+
+let destMarker = null
+
+// 目的地标记：骑行中点击地图设定，到达 / 换点 / 停止移动 / 结束骑行时清理
+function drawDestMarker(pos) {
+  clearDestMarker()
+  destMarker = new AMap.Marker({
+    position: pos,
+    title: '目的地',
+    anchor: 'center',
+    // 内联样式：地图容器不受 scoped 样式作用
+    content: `<div style="min-width:34px;padding:0 8px;height:22px;line-height:22px;text-align:center;background:#e6a23c;color:#fff;border-radius:11px;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.3);">终点</div>`,
+  })
+  map.add(destMarker)
+}
+
+function clearDestMarker() {
+  if (destMarker) {
+    map.remove(destMarker)
+    destMarker = null
+  }
+}
+
+// 模拟模式下的地图点击语义：骑行中且已选点 → 点击即目的地（再次点击即换目的地，
+// 中途改速下一 tick 生效）；尚无模拟位置（含骑行中才开启模拟的首击）→ 先落地
+// 当前位置。非模拟模式点击不介入：位置一律走高德定位
+function onMapClick(e) {
+  if (!sim.simMode) return
+  const pos = [e.lnglat.lng, e.lnglat.lat]
+  if (currentOrder.value && simPosition.value) {
+    setDestination(pos)
+    drawDestMarker(pos)
+  } else {
+    simSetPosition(pos)
+    if (currentOrder.value) {
+      ElMessage.info('已设定当前位置：再次点击地图设定目的地')
+    }
+  }
+}
+
+// 控件「停止移动」：清除目的地，车停在当前模拟位置继续静止上报
+function onStopMove() {
+  clearDestination()
+  clearDestMarker()
 }
 
 // ============================================================
@@ -303,7 +420,8 @@ function onEndClick() {
   endDialogVisible.value = true
 }
 
-// 关锁终点：定位优先；拿不到定位回退轨迹尾点（与 auto 结算同口径），再退起点
+// 关锁终点：定位优先（模拟模式含选点位置）；拿不到定位回退轨迹尾点
+// （与 auto 结算同口径），再退起点
 function lockEndPoint() {
   return currentPosition().then((pos) => {
     if (pos) return pos
@@ -411,6 +529,17 @@ onBeforeUnmount(() => {
     <el-main class="main">
       <div ref="mapEl" class="map"></div>
       <div class="sidebar">
+        <!-- 模拟模式（工单 10）：开关一键切全局演示刻度；开启后显示选点定位 /
+             目的地插值移动控件（速度可调，每 1 秒一步随上报节奏前进） -->
+        <SimControls
+          v-model:speed="simSpeed"
+          :riding="!!currentOrder"
+          :has-position="!!simPosition"
+          :moving="simMoving"
+          :arrived="simArrived"
+          :remaining-m="simRemainingM"
+          @stop="onStopMove"
+        />
         <!-- 未结清异常订单横幅（ADR 0004）：常驻顶部，充值后在此主动结算 -->
         <el-alert
           v-for="o in abnormalOrders"
