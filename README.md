@@ -9,10 +9,20 @@
 CREATE USER bikemanager WITH PASSWORD '123456';
 CREATE DATABASE bikedatabase OWNER bikemanager;
 ```
-3. 配置 .env 文件
-4. 执行 SQL 脚本(schema, triggers, procedures, views)
-5. 运行 init_db.py 初始化数据
-...(待补充)
+3. 配置 .env 文件(内容格式参照 .env.example 文件)
+4. 初始化并启动后端
+```
+cd backend
+uv sync                                  # 安装依赖
+uv run python scripts/init_db.py         # 一键：建表+触发器/存储过程/视图 → 导入摩拜历史数据 → 注册管理员，约 4 秒，可重复执行
+uv run uvicorn bikems.main:app --reload  # 后端 http://localhost:8000
+```
+5. 启动前端
+```
+cd frontend
+npm install
+npm run dev        # http://localhost:5173（/api 代理到后端 8000）
+```
 
 ## 技术栈
 后端：uv 管理 Python 3.13：FastAPI + SQLModel + asyncpg + python-jose/passlib + pydantic_settings + pandas
