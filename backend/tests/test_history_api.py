@@ -21,6 +21,7 @@ from helpers import (
     db_execute,
     db_fetch,
     db_fetchval,
+    fund_user,
     insert_bike,
     login_user,
     make_admin,
@@ -28,11 +29,6 @@ from helpers import (
 )
 
 _START_X, _START_Y = 121.5, 31.2
-
-
-def _fund(uid: int, amount: str = "100.00") -> None:
-    """直连给用户充值余额（绕过 recharge 存储过程，仅为过开锁触发器校验）。"""
-    db_execute("UPDATE users SET balance = $2 WHERE user_id = $1", uid, Decimal(amount))
 
 
 def _insert_order(
@@ -106,8 +102,8 @@ def test_my_history_desc_order_pagination_and_fields(client: TestClient) -> None
     alice = register_user(client, "alice")
     bob = register_user(client, "bob")
     aid, bid_ = alice["user_id"], bob["user_id"]
-    _fund(aid)
-    _fund(bid_)
+    fund_user(aid)
+    fund_user(bid_)
     bike = insert_bike(x=_START_X, y=_START_Y, created_at=datetime(2026, 1, 1))
 
     o1 = _insert_order(aid, bike, 1, datetime(2026, 3, 1, 10), datetime(2026, 3, 1, 10, 15), 1200)
@@ -151,7 +147,7 @@ def test_my_history_date_filter(client: TestClient) -> None:
     """日期区间筛选口径与交易流水一致：naive UTC，含 end_date 当天全天。"""
     alice = register_user(client, "alice")
     uid = alice["user_id"]
-    _fund(uid)
+    fund_user(uid)
     bike = insert_bike(x=_START_X, y=_START_Y, created_at=datetime(2026, 1, 1))
 
     _insert_order(uid, bike, 1, datetime(2026, 3, 1, 23, 59, 59), datetime(2026, 3, 2, 0, 5), 500)
@@ -197,18 +193,18 @@ def test_my_history_fee_matches_calc_ride_fee(client: TestClient) -> None:
 
     # 已完成：900 秒恰满一个计费单位
     done = register_user(client, "done")
-    _fund(done["user_id"])
+    fund_user(done["user_id"])
     d1 = _insert_order(
         done["user_id"], bike, 1,
         datetime(2026, 3, 1, 10), datetime(2026, 3, 1, 10, 15), 1200,
     )
     # 进行中：end_time/fee 均空
     riding = register_user(client, "riding")
-    _fund(riding["user_id"])
+    fund_user(riding["user_id"])
     r1 = _insert_order(riding["user_id"], bike, 0, datetime(2026, 3, 2, 10))
     # 异常待支付：已关锁但未扣款，fee 即欠费金额
     debt = register_user(client, "debt")
-    _fund(debt["user_id"])
+    fund_user(debt["user_id"])
     a1 = _insert_order(
         debt["user_id"], bike, 2,
         datetime(2026, 3, 3, 10), datetime(2026, 3, 3, 10, 1, 5), 300,
@@ -244,7 +240,7 @@ def test_my_history_fee_matches_calc_ride_fee(client: TestClient) -> None:
 def test_order_detail_track_structure_and_settled_state(client: TestClient) -> None:
     """本人详情含 track 三元组与起终点坐标；结算后带终点与费用，轨迹保留。"""
     body = register_user(client, "alice")
-    _fund(body["user_id"])
+    fund_user(body["user_id"])
     token = login_user(client, "alice")
     bike_id = insert_bike(x=_START_X, y=_START_Y, created_at=datetime(2026, 1, 1))
     order_id = _unlock(client, token, bike_id)
@@ -297,7 +293,7 @@ def test_order_detail_track_structure_and_settled_state(client: TestClient) -> N
 def test_order_detail_permissions(client: TestClient) -> None:
     """详情权限：本人 200、他人 403、管理员 200、不存在 404、未登录 401。"""
     body = register_user(client, "alice")
-    _fund(body["user_id"])
+    fund_user(body["user_id"])
     alice = login_user(client, "alice")
     order_id = _unlock(client, alice, insert_bike(x=_START_X, y=_START_Y, created_at=datetime(2026, 1, 1)))
 
@@ -324,8 +320,8 @@ def test_admin_bike_orders_mixed_orders_and_pagination(client: TestClient) -> No
     alice = register_user(client, "alice")
     bob = register_user(client, "bob")
     aid, bid_ = alice["user_id"], bob["user_id"]
-    _fund(aid)
-    _fund(bid_)
+    fund_user(aid)
+    fund_user(bid_)
     bike = insert_bike(x=_START_X, y=_START_Y, created_at=datetime(2026, 1, 1))
 
     # 导入历史订单风格：track=NULL、status=1、end_time/distance 齐备

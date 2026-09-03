@@ -9,11 +9,11 @@ import SimControls from '../components/ride/SimControls.vue'
 import { useSimMovement } from '../components/ride/useSimMovement'
 import { ridesApi } from '../api/rides'
 import { useSimStore } from '../stores/sim'
-import { loadAMap } from '../utils/amap'
+import { loadAMap, SHANGHAI_CENTER } from '../utils/amap'
 import { BIKE_STATUS_META, FAULT_TYPE_META, formatDistance, formatTime } from '../utils/format'
 import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
 
-// 地图骑行界面（工单 05/06/10）：左侧高德地图 + 右侧边栏（模拟模式 / 找车检索 /
+// 地图骑行界面（工单 05/06/10）：左侧高德地图 + 右侧边栏（模拟模式 / 附近检索 /
 // 骑行面板切换；异常订单横幅常驻边栏顶部）。坐标全程 GCJ-02：高德定位原生即
 // GCJ-02，与后端车辆 / 轨迹坐标一致，无需转换。
 const sim = useSimStore()
@@ -22,7 +22,6 @@ const router = useRouter()
 // ============================================================
 // 地图与定位
 // ============================================================
-const SHANGHAI_CENTER = [121.481, 31.236] // 定位失败时的兜底视野
 const mapEl = ref(null)
 let AMap = null
 let map = null
@@ -249,7 +248,6 @@ watch(
   (on) => {
     if (!on) {
       resetSimMovement()
-      clearDestMarker()
       locate()
     } else if (currentOrder.value) {
       adoptSimPositionFromOrder()
@@ -310,9 +308,9 @@ function exitRiding() {
   currentOrder.value = null
   trackPoints.value = []
   reportedPoints.value = 0
-  // 模拟移动收尾：清除目的地与标记（模拟位置保留——车停在落点，可继续演示检索）
+  // 模拟移动收尾：清除目的地（标记随 watch 移除；模拟位置保留——车停在落点，
+  // 可继续演示检索）
   clearDestination()
-  clearDestMarker()
   if (trackPolyline) {
     map.remove(trackPolyline)
     trackPolyline = null
@@ -327,6 +325,7 @@ function exitRiding() {
 const {
   position: simPosition,
   speed: simSpeed,
+  destination: simDestination,
   moving: simMoving,
   arrived: simArrived,
   remainingM: simRemainingM,
@@ -359,7 +358,23 @@ function adoptSimPositionFromOrder() {
 
 let destMarker = null
 
-// 目的地标记：骑行中点击地图设定，到达 / 换点 / 停止移动 / 结束骑行时清理
+// 目的地标记完全由引擎目的地派生：设定/换点重画，清除即移除——替代原先在
+// 地图点击/停止移动/结束骑行/关模拟四处手工成对调用的散点同步
+watch(simDestination, (pos) => {
+  if (pos && map) {
+    drawDestMarker(pos)
+  } else {
+    clearDestMarker()
+  }
+})
+
+// 到达后车辆已停在终点，橙色「终点」标记不再有指向意义，随即移除
+watch(simArrived, (on) => {
+  if (on) clearDestMarker()
+})
+
+// 目的地标记（橙色「终点」）：由上面的 watch 按 simDestination 增删，这里只管
+// 建与删两件本体事
 function drawDestMarker(pos) {
   clearDestMarker()
   destMarker = new AMap.Marker({
@@ -387,7 +402,6 @@ function onMapClick(e) {
   const pos = [e.lnglat.lng, e.lnglat.lat]
   if (currentOrder.value && simPosition.value) {
     setDestination(pos)
-    drawDestMarker(pos)
   } else {
     simSetPosition(pos)
     if (currentOrder.value) {
@@ -396,11 +410,8 @@ function onMapClick(e) {
   }
 }
 
-// 控件「停止移动」：清除目的地，车停在当前模拟位置继续静止上报
-function onStopMove() {
-  clearDestination()
-  clearDestMarker()
-}
+// 控件「停止移动」直达 clearDestination（标记随 watch 移除），车停在当前
+// 模拟位置继续静止上报
 
 // ============================================================
 // 关锁结算与异常订单（工单 06）；关锁弹窗可附带故障报修（工单 08）
@@ -538,7 +549,7 @@ onBeforeUnmount(() => {
           :moving="simMoving"
           :arrived="simArrived"
           :remaining-m="simRemainingM"
-          @stop="onStopMove"
+          @stop="clearDestination"
         />
         <!-- 未结清异常订单横幅（ADR 0004）：常驻顶部，充值后在此主动结算 -->
         <el-alert

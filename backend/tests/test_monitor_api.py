@@ -8,25 +8,16 @@ test_admin_api.py 已承载工单 13 的全部用例，混入会模糊归属。
 直插 bikes（不触发订单链路）；断言只看 HTTP 响应（位置口径、筛选、权限）。
 """
 
-from decimal import Decimal
-
 from fastapi.testclient import TestClient
 
 from helpers import (
     bearer_headers,
-    db_execute,
+    fund_user,
     insert_bike,
     login_user,
     make_admin,
     register_user,
 )
-
-
-def _fund(uid: int) -> None:
-    """直连给用户充值余额（仅为过开锁触发器的余额校验，同 test_admin_api 先例）。"""
-    db_execute(
-        "UPDATE users SET balance = $2 WHERE user_id = $1", uid, Decimal("100.00")
-    )
 
 
 def _get_monitor(client: TestClient, token: str, params: dict | None = None) -> dict:
@@ -62,7 +53,7 @@ def test_riding_position_is_track_tail_then_freezes_on_lock(client: TestClient) 
     """骑行中车辆位置随轨迹尾点实时移动；关锁后定格为终点并回正常态。"""
     admin_token = make_admin(client)[1]
     alice = register_user(client, "alice")
-    _fund(alice["user_id"])
+    fund_user(alice["user_id"])
     alice_headers = bearer_headers(login_user(client, "alice"))
     bike = insert_bike(x=121.40, y=31.20)  # 正常车，可开锁
 

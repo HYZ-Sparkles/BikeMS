@@ -13,9 +13,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { adminApi } from '../../api/admin'
 import { BIKE_STATUS_META } from '../../utils/format'
-import { loadAMap } from '../../utils/amap'
+import { loadAMap, SHANGHAI_CENTER } from '../../utils/amap'
 
-const SHANGHAI_CENTER = [121.47, 31.23] // 历史数据在上海，覆盖全市的观察粒度
 const RIDING_POLL_MS = 4000 // 骑行轮询节奏（用户端默认 5 秒/点上报，4 秒拉尾点跟得上）
 const FULL_REFRESH_MS = 60000 // 全量兜底刷新节奏
 
@@ -126,34 +125,48 @@ async function initMap() {
     renderMarker: renderBikeMarker,
     renderClusterMarker: renderClusterMarker,
   })
-  await refreshFull(false)
+  // 初载失败不中断挂载链（拦截器已弹错）：定时器照常建，60 秒兜底自愈
+  await refreshFull(false).catch(() => {})
 }
 
 // ============================================================
 // 数据刷新：全量（初次 / 兜底）与骑行轮询
 // ============================================================
-async function refreshFull(silent) {
+async function fetchFull(silent) {
   if (silent) {
     // 兜底刷新不转 loading（避免定时刷新闪圈），失败由调用方静默消化
     const { data } = await adminApi.monitorBikesSilent()
-    bikes.value = data ?? []
-  } else {
-    loading.value = true
-    try {
-      const { data } = await adminApi.monitorBikes()
-      bikes.value = data ?? []
-    } finally {
-      loading.value = false
-    }
+    return data ?? []
   }
-  applyData()
+  loading.value = true
+  try {
+    const { data } = await adminApi.monitorBikes()
+    return data ?? []
+  } finally {
+    loading.value = false
+  }
+}
+
+// 全量刷新：refreshing 互斥——与骑行轮询的慢请求不堆叠、不并发重聚类；
+// 已在刷新中则跳过（定时器下个周期再试）。失败上抛由调用方消化
+async function refreshFull(silent) {
+  if (refreshing) return
+  refreshing = true
+  try {
+    bikes.value = await fetchFull(silent)
+    applyData()
+  } finally {
+    refreshing = false
+  }
 }
 
 // 骑行轮询：只拉 ?status=1，与缓存比对后有变化才重建聚合（空闲期零开销）；
-// 有车退出骑行（关锁定格）时 status=1 响应拿不到定格位置，立即全量刷新兜底
+// 有车退出骑行（关锁定格）时 status=1 响应拿不到定格位置——释放互斥后走
+// 全量刷新兜底（refreshFull 自带互斥，与轮询不并发堆叠）
 async function pollRiding() {
   if (refreshing || !cluster) return
   refreshing = true
+  let exited = false
   try {
     const { data } = await adminApi.monitorBikesSilent({ status: 1 })
     const riding = data ?? []
@@ -162,27 +175,31 @@ async function pollRiding() {
     )
     for (const id of prevById.keys()) {
       if (!riding.some((b) => b.bike_id === id)) {
-        await refreshFull(true)
-        return
+        exited = true
+        break
       }
     }
-    const unchanged =
-      prevById.size === riding.length &&
-      riding.every((b) => {
-        const prev = prevById.get(b.bike_id)
-        return prev && prev.x === b.x && prev.y === b.y
-      })
-    if (unchanged) return
-    // 新车开锁 / 骑行位置移动：原地合并骑行行，其余状态行不动
-    const byId = new Map(bikes.value.map((b) => [b.bike_id, b]))
-    for (const b of riding) byId.set(b.bike_id, b)
-    bikes.value = Array.from(byId.values())
-    applyData()
+    if (!exited) {
+      const unchanged =
+        prevById.size === riding.length &&
+        riding.every((b) => {
+          const prev = prevById.get(b.bike_id)
+          return prev && prev.x === b.x && prev.y === b.y
+        })
+      if (!unchanged) {
+        // 新车开锁 / 骑行位置移动：原地合并骑行行，其余状态行不动
+        const byId = new Map(bikes.value.map((b) => [b.bike_id, b]))
+        for (const b of riding) byId.set(b.bike_id, b)
+        bikes.value = Array.from(byId.values())
+        applyData()
+      }
+    }
   } catch {
     /* 轮询失败静默：下个周期重试 */
   } finally {
     refreshing = false
   }
+  if (exited) await refreshFull(true).catch(() => {})
 }
 
 // 筛选变化只重灌聚合数据，不重新拉取

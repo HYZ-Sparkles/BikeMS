@@ -5,7 +5,7 @@ import * as echarts from 'echarts'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { statsApi } from '../../api/stats'
-import { loadAMap } from '../../utils/amap'
+import { loadAMap, SHANGHAI_CENTER } from '../../utils/amap'
 
 // ============================================================
 // 总览卡片
@@ -89,10 +89,9 @@ watch(dailyRange, () => {
 
 // ============================================================
 // 骑行热力图：高德 HeatMap 插件，起点/终点可切换 + daterange 筛选。
-// 历史订单无轨迹（ADR 0003），热力基于起终点坐标；历史数据在上海，
-// 地图中心定 [121.47, 31.23]。
+// 历史订单无轨迹（ADR 0003），热力基于起终点坐标；地图中心取共享的
+// SHANGHAI_CENTER（历史数据在上海，utils/amap.js）
 // ============================================================
-const SHANGHAI_CENTER = [121.47, 31.23]
 const heatKind = ref('start')
 const heatRange = ref(null)
 const heatLoading = ref(false)

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 from datetime import datetime
+from decimal import Decimal
 
 import asyncpg
 from fastapi.testclient import TestClient
@@ -103,3 +104,12 @@ def db_fetchval(query: str, *args) -> object | None:
     """直连测试库取单值（SELECT get_config(...) 之类的一行一列查询）。"""
     rows: Sequence[asyncpg.Record] = db_fetch(query, *args)
     return rows[0][0] if rows else None
+
+
+def fund_user(uid: int, amount: str = "100.00") -> None:
+    """直连给用户充值余额（绕过 recharge 存储过程，仅为过开锁触发器的余额校验）。
+
+    统计 / 监控等只关心聚合与口径的测试用：造数须过开锁触发器（sql/triggers.sql：
+    余额 >= 1、车辆正常、无进行中/未结清异常订单），先充值再走真实开锁链路。
+    """
+    db_execute("UPDATE users SET balance = $2 WHERE user_id = $1", uid, Decimal(amount))

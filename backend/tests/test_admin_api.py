@@ -11,23 +11,14 @@ from fastapi.testclient import TestClient
 
 from helpers import (
     bearer_headers,
-    db_execute,
     db_fetch,
     db_fetchval,
+    fund_user,
     insert_bike,
     login_user,
     make_admin,
     register_user,
 )
-
-# 造数须过开锁触发器（sql/triggers.sql：余额 >= 1、车辆正常、无进行中/未结清异常订单），
-# 统计测试只关心聚合口径，先给下单用户充值余额再插订单
-_SEED_BALANCE = "100.00"
-
-
-def _fund(uid: int) -> None:
-    """直连给用户充值余额（绕过 recharge 存储过程，仅为过开锁校验）。"""
-    db_execute("UPDATE users SET balance = $2 WHERE user_id = $1", uid, Decimal(_SEED_BALANCE))
 
 
 def _get_user_stats(client: TestClient, token: str, params: dict | None = None) -> dict:
@@ -107,8 +98,8 @@ def test_user_stats_match_base_table_aggregation(client: TestClient) -> None:
     register_user(client, "bob")  # 零单用户：必须出现在统计里且各项为 0
     dave = register_user(client, "dave")
     aid, did = alice["user_id"], dave["user_id"]
-    _fund(aid)
-    _fund(did)
+    fund_user(aid)
+    fund_user(did)
 
     # alice：已完成×2 + 进行中（计次数不计时长）
     _insert_order(aid, insert_bike(), 1, datetime(2026, 1, 1, 10), datetime(2026, 1, 1, 11), 1500)
@@ -175,9 +166,9 @@ def _seed_sort_users(client: TestClient) -> None:
     alice = register_user(client, "alice")
     bob = register_user(client, "bob")
     carol = register_user(client, "carol")
-    _fund(alice["user_id"])
-    _fund(bob["user_id"])
-    _fund(carol["user_id"])
+    fund_user(alice["user_id"])
+    fund_user(bob["user_id"])
+    fund_user(carol["user_id"])
 
     _insert_order(
         alice["user_id"], insert_bike(), 1,
@@ -336,7 +327,7 @@ def test_admin_can_query_any_user_transactions(client: TestClient) -> None:
     bob = register_user(client, "bob")
     bid = bob["user_id"]
 
-    _fund(aid)  # alice 要下一笔已完成订单（过开锁触发器的余额校验）
+    fund_user(aid)  # alice 要下一笔已完成订单（过开锁触发器的余额校验）
     order_id = _insert_order(
         aid, insert_bike(), 1, datetime(2026, 1, 2, 11), datetime(2026, 1, 2, 12), 1200
     )
