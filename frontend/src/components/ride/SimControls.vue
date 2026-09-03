@@ -14,7 +14,9 @@ defineProps({
   // 目的地插值移动中 / 已到达（两者皆假 = 未设目的地或已停止）
   moving: { type: Boolean, default: false },
   arrived: { type: Boolean, default: false },
-  // 距目的地剩余米数（移动中展示进度）
+  // 骑行路线规划中（ADR 0009）：已设目的地、等路线就绪即起步
+  planning: { type: Boolean, default: false },
+  // 距目的地剩余米数（移动中展示进度，按路线剩余弧长）
   remainingM: { type: Number, default: null },
   // 模拟速度 m/s（v-model:speed，引擎在 RideView 读取）
   speed: { type: Number, required: true },
@@ -58,7 +60,8 @@ function onToggle() {
         {{ sim.scales.stationary_timeout }} 秒
       </div>
       <div class="state-hint">
-        <template v-if="moving">
+        <template v-if="planning">正在规划骑行路线，稍候即沿道路前进……</template>
+        <template v-else-if="moving">
           模拟移动中，距目的地剩 {{ formatDistance(remainingM ?? 0) }}；点击地图更换目的地。
           <el-button size="small" text type="primary" @click="emit('stop')">停止移动</el-button>
         </template>

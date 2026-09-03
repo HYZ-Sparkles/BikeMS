@@ -26,14 +26,30 @@ async function refreshProfile() {
 
 onMounted(async () => {
   await refreshProfile()
-  // 充值 / 流水 / 骑行记录 / 报修记录是骑行相关功能，管理员版用户管理不出现
-  //（也不必拉数据）
-  if (!user.isAdmin) {
-    loadTransactions()
-    loadRideHistory()
-    loadFaults()
-  }
+  // 交易流水 / 骑行记录 / 报修记录是骑行相关功能，管理员版用户管理不出现，
+  // 数据按需懒加载（进入对应子视图才拉，见 switchView），首屏只拉个人信息
 })
+
+// ============================================================
+// 子视图切换：主页 = 信息卡 + 入口按钮组；进入子视图后信息卡整个消失、
+// 由子视图（带「返回个人信息」）取而代之（验收反馈修正 Q1 口径）。三个查询
+// 各自懒加载：首次进入才拉，返回再进保留已拉数据（Q3）
+// ============================================================
+const SUB_VIEWS = {
+  transactions: { title: '交易流水', load: () => loadTransactions() },
+  rides: { title: '骑行记录', load: () => loadRideHistory() },
+  faults: { title: '报修记录', load: () => loadFaults() },
+}
+const activeView = ref('home') // 'home' | 'transactions' | 'rides' | 'faults'
+const loadedViews = new Set() // 已拉取过的子视图：返回再进不重拉
+
+function switchView(view) {
+  activeView.value = view
+  if (!loadedViews.has(view)) {
+    loadedViews.add(view)
+    SUB_VIEWS[view].load()
+  }
+}
 
 // ============================================================
 // 修改密码
@@ -205,7 +221,9 @@ async function loadFaults() {
   <el-container class="page" direction="vertical">
     <AppHeader />
     <el-main class="main">
-      <el-card class="profile-card" header="个人信息">
+      <!-- 信息卡与子视图互斥替换（验收反馈修正 Q1 口径）：进入子视图时信息卡
+           整个消失，返回个人信息才回到信息卡；管理员版没有子视图恒为信息卡 -->
+      <el-card v-if="activeView === 'home'" class="profile-card" header="个人信息">
         <el-descriptions :column="2" border>
           <el-descriptions-item label="用户名">{{ profile?.username }}</el-descriptions-item>
           <el-descriptions-item label="角色">
@@ -234,153 +252,178 @@ async function loadFaults() {
         </div>
       </el-card>
 
-      <el-card v-if="!user.isAdmin" class="profile-card" header="交易流水">
-        <div class="filters">
-          <el-select
-            v-model="txType"
-            clearable
-            placeholder="全部类型"
-            style="width: 140px"
-            @change="onQueryChange"
-          >
-            <el-option label="充值" :value="0" />
-            <el-option label="消费" :value="1" />
-          </el-select>
-          <el-date-picker
-            v-model="txRange"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            @change="onQueryChange"
-          />
+      <!-- 普通用户：主页是个人信息卡 + 三个入口按钮；点击进入对应子视图后信息卡
+           整个消失、由子视图（带「返回个人信息」）取而代之。卡片统一 960px 对齐（Q2） -->
+      <template v-if="!user.isAdmin">
+        <div v-if="activeView === 'home'" class="entry-row">
+          <el-button type="primary" plain @click="switchView('transactions')">
+            交易流水
+          </el-button>
+          <el-button type="success" plain @click="switchView('rides')">骑行记录</el-button>
+          <el-button type="warning" plain @click="switchView('faults')">报修记录</el-button>
         </div>
-        <el-table v-loading="txLoading" :data="txItems" stripe>
-          <el-table-column label="时间" width="180">
-            <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
-          </el-table-column>
-          <el-table-column label="类型" width="90">
-            <template #default="{ row }">
-              <el-tag :type="TX_TYPE_META[row.type].tag" size="small">
-                {{ TX_TYPE_META[row.type].label }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="金额（元）" width="140">
-            <template #default="{ row }">
-              <span :class="Number(row.amount) > 0 ? 'amount-in' : 'amount-out'">
-                {{ Number(row.amount) > 0 ? `+${row.amount}` : row.amount }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column label="关联订单">
-            <template #default="{ row }">{{ row.related_id ?? '—' }}</template>
-          </el-table-column>
-        </el-table>
-        <el-pagination
-          v-model:current-page="txPage"
-          v-model:page-size="txPageSize"
-          class="pagination"
-          :total="txTotal"
-          :page-sizes="[5, 10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="loadTransactions"
-          @size-change="onQueryChange"
-        />
-      </el-card>
 
-      <!-- 骑行记录（工单 09）：倒序 + 日期筛选 + 分页；行内「回放」打开轨迹弹窗。
-           列比流水区多（起止时间/时长/距离/费用/状态/操作），卡片加宽避免时间列被裁剪 -->
-      <el-card v-if="!user.isAdmin" class="profile-card ride-card" header="骑行记录">
-        <div class="filters">
-          <el-date-picker
-            v-model="rideRange"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            range-separator="至"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            @change="onRideQueryChange"
-          />
-        </div>
-        <el-table v-loading="rideLoading" :data="rideItems" stripe>
-          <el-table-column label="开始时间" width="165">
-            <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
-          </el-table-column>
-          <el-table-column label="结束时间" width="165">
-            <template #default="{ row }">{{ formatTime(row.end_time) }}</template>
-          </el-table-column>
-          <el-table-column label="时长" width="85">
-            <template #default="{ row }">{{ orderDurationText(row) }}</template>
-          </el-table-column>
-          <el-table-column label="距离" width="100">
-            <template #default="{ row }">
-              {{ row.distance != null ? formatDistance(row.distance) : '—' }}
-            </template>
-          </el-table-column>
-          <el-table-column label="费用（元）" width="90">
-            <template #default="{ row }">{{ row.fee ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column label="状态" width="80">
-            <template #default="{ row }">
-              <el-tag :type="ORDER_STATUS_META[row.status].tag" size="small">
-                {{ ORDER_STATUS_META[row.status].label }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" min-width="70">
-            <template #default="{ row }">
-              <el-button size="small" type="primary" plain @click="openReplay(row)">回放</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <el-pagination
-          v-model:current-page="ridePage"
-          v-model:page-size="ridePageSize"
-          class="pagination"
-          :total="rideTotal"
-          :page-sizes="[5, 10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="loadRideHistory"
-          @size-change="onRideQueryChange"
-        />
-      </el-card>
+        <el-card v-else class="profile-card">
+          <template #header>
+            <div class="sub-header">
+              <span>{{ SUB_VIEWS[activeView].title }}</span>
+              <el-button size="small" text @click="activeView = 'home'">
+                返回个人信息
+              </el-button>
+            </div>
+          </template>
 
-      <!-- 报修记录（工单 08）：信用分加分的追溯依据，与个人信息卡的信用分对照 -->
-      <el-card v-if="!user.isAdmin" class="profile-card" header="报修记录">
-        <el-table v-loading="faultLoading" :data="faultItems" stripe>
-          <el-table-column label="车辆" width="90">
-            <template #default="{ row }">#{{ row.bike_id }}</template>
-          </el-table-column>
-          <el-table-column label="故障类型" width="90">
-            <template #default="{ row }">
-              <el-tag type="warning" size="small">
-                {{ FAULT_TYPE_META[row.fault_type]?.label ?? '未知' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="描述" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.description ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column label="提交时间" width="165">
-            <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
-          </el-table-column>
-          <el-table-column label="处理状态" width="90">
-            <template #default="{ row }">
-              <el-tag :type="FAULT_STATUS_META[row.status]?.tag ?? 'info'" size="small">
-                {{ FAULT_STATUS_META[row.status]?.label ?? '未知' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <template #empty>
-            <el-empty
-              description="暂无报修记录；关锁时勾选「车辆故障」提交报修可得信用分 +5（上限 200）"
-              :image-size="80"
+          <!-- 交易流水（筛选 + 分页） -->
+          <template v-if="activeView === 'transactions'">
+            <div class="filters">
+              <el-select
+                v-model="txType"
+                clearable
+                placeholder="全部类型"
+                style="width: 140px"
+                @change="onQueryChange"
+              >
+                <el-option label="充值" :value="0" />
+                <el-option label="消费" :value="1" />
+              </el-select>
+              <el-date-picker
+                v-model="txRange"
+                type="daterange"
+                value-format="YYYY-MM-DD"
+                range-separator="至"
+                start-placeholder="开始日期"
+                end-placeholder="结束日期"
+                @change="onQueryChange"
+              />
+            </div>
+            <el-table v-loading="txLoading" :data="txItems" stripe>
+              <el-table-column label="时间" width="180">
+                <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
+              </el-table-column>
+              <el-table-column label="类型" width="90">
+                <template #default="{ row }">
+                  <el-tag :type="TX_TYPE_META[row.type].tag" size="small">
+                    {{ TX_TYPE_META[row.type].label }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="金额（元）" width="140">
+                <template #default="{ row }">
+                  <span :class="Number(row.amount) > 0 ? 'amount-in' : 'amount-out'">
+                    {{ Number(row.amount) > 0 ? `+${row.amount}` : row.amount }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column label="关联订单">
+                <template #default="{ row }">{{ row.related_id ?? '—' }}</template>
+              </el-table-column>
+            </el-table>
+            <el-pagination
+              v-model:current-page="txPage"
+              v-model:page-size="txPageSize"
+              class="pagination"
+              :total="txTotal"
+              :page-sizes="[5, 10, 20, 50]"
+              layout="total, sizes, prev, pager, next"
+              @current-change="loadTransactions"
+              @size-change="onQueryChange"
             />
           </template>
-        </el-table>
-      </el-card>
+
+          <!-- 骑行记录（工单 09）：倒序 + 日期筛选 + 分页；行内「回放」打开轨迹弹窗 -->
+          <template v-else-if="activeView === 'rides'">
+            <div class="filters">
+              <el-date-picker
+                v-model="rideRange"
+                type="daterange"
+                value-format="YYYY-MM-DD"
+                range-separator="至"
+                start-placeholder="开始日期"
+                end-placeholder="结束日期"
+                @change="onRideQueryChange"
+              />
+            </div>
+            <el-table v-loading="rideLoading" :data="rideItems" stripe>
+              <el-table-column label="开始时间" width="165">
+                <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
+              </el-table-column>
+              <el-table-column label="结束时间" width="165">
+                <template #default="{ row }">{{ formatTime(row.end_time) }}</template>
+              </el-table-column>
+              <el-table-column label="时长" width="85">
+                <template #default="{ row }">{{ orderDurationText(row) }}</template>
+              </el-table-column>
+              <el-table-column label="距离" width="100">
+                <template #default="{ row }">
+                  {{ row.distance != null ? formatDistance(row.distance) : '—' }}
+                </template>
+              </el-table-column>
+              <el-table-column label="费用（元）" width="90">
+                <template #default="{ row }">{{ row.fee ?? '—' }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="80">
+                <template #default="{ row }">
+                  <el-tag :type="ORDER_STATUS_META[row.status].tag" size="small">
+                    {{ ORDER_STATUS_META[row.status].label }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" min-width="70">
+                <template #default="{ row }">
+                  <el-button size="small" type="primary" plain @click="openReplay(row)">
+                    回放
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-pagination
+              v-model:current-page="ridePage"
+              v-model:page-size="ridePageSize"
+              class="pagination"
+              :total="rideTotal"
+              :page-sizes="[5, 10, 20, 50]"
+              layout="total, sizes, prev, pager, next"
+              @current-change="loadRideHistory"
+              @size-change="onRideQueryChange"
+            />
+          </template>
+
+          <!-- 报修记录（工单 08）：信用分加分的追溯依据，与个人信息卡的信用分对照 -->
+          <template v-else>
+            <el-table v-loading="faultLoading" :data="faultItems" stripe>
+              <el-table-column label="车辆" width="90">
+                <template #default="{ row }">#{{ row.bike_id }}</template>
+              </el-table-column>
+              <el-table-column label="故障类型" width="90">
+                <template #default="{ row }">
+                  <el-tag type="warning" size="small">
+                    {{ FAULT_TYPE_META[row.fault_type]?.label ?? '未知' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="描述" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.description ?? '—' }}</template>
+              </el-table-column>
+              <el-table-column label="提交时间" width="165">
+                <template #default="{ row }">{{ formatTime(row.create_time) }}</template>
+              </el-table-column>
+              <el-table-column label="处理状态" width="90">
+                <template #default="{ row }">
+                  <el-tag :type="FAULT_STATUS_META[row.status]?.tag ?? 'info'" size="small">
+                    {{ FAULT_STATUS_META[row.status]?.label ?? '未知' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <template #empty>
+                <el-empty
+                  description="暂无报修记录；关锁时勾选「车辆故障」提交报修可得信用分 +5（上限 200）"
+                  :image-size="80"
+                />
+              </template>
+            </el-table>
+          </template>
+        </el-card>
+      </template>
 
       <el-dialog v-model="dialogVisible" title="修改密码" width="420px">
         <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
@@ -435,12 +478,23 @@ async function loadFaults() {
   background: #f5f7fa;
 }
 .profile-card {
-  width: 720px;
+  width: 960px; /* 全部卡片统一宽度：切换子视图卡宽不跳动（Q2） */
   height: fit-content;
 }
-/* 骑行记录卡片：7 列（起止时间/时长/距离/费用/状态/操作）比流水区宽 */
-.ride-card {
-  width: 860px;
+/* 入口按钮组与卡片同宽对齐，三钮均分 */
+.entry-row {
+  display: flex;
+  gap: 12px;
+  width: 960px;
+}
+.entry-row .el-button {
+  flex: 1;
+  margin: 0;
+}
+.sub-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 .actions {
   margin-top: 16px;

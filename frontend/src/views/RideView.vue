@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -9,6 +9,7 @@ import SimControls from '../components/ride/SimControls.vue'
 import { useSimMovement } from '../components/ride/useSimMovement'
 import { ridesApi } from '../api/rides'
 import { useSimStore } from '../stores/sim'
+import { useUserStore } from '../stores/user'
 import { loadAMap, SHANGHAI_CENTER } from '../utils/amap'
 import { BIKE_STATUS_META, FAULT_TYPE_META, formatDistance, formatTime } from '../utils/format'
 import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
@@ -16,7 +17,10 @@ import { REPORT_INTERVAL_MS, SIM_REPORT_INTERVAL_MS } from '../utils/ride'
 // 地图骑行界面（工单 05/06/10）：左侧高德地图 + 右侧边栏（模拟模式 / 附近检索 /
 // 骑行面板切换；异常订单横幅常驻边栏顶部）。坐标全程 GCJ-02：高德定位原生即
 // GCJ-02，与后端车辆 / 轨迹坐标一致，无需转换。
+// 本页被 keep-alive 缓存（ADR 0010）：切走不销毁、定时器不停表（骑行人不看
+// 手机车也在走），登出才回无痕初始态。
 const sim = useSimStore()
+const user = useUserStore()
 const router = useRouter()
 
 // ============================================================
@@ -328,16 +332,24 @@ const {
   destination: simDestination,
   moving: simMoving,
   arrived: simArrived,
+  planning: simPlanning,
+  routePath: simRoutePath,
   remainingM: simRemainingM,
   setPosition: simSetPosition,
   setDestination,
   clearDestination,
   reset: resetSimMovement,
   tick: tickSimMovement,
-} = useSimMovement(() => {
-  // 到达目的地：定格原地继续上报，正好演示静止超时自动锁车（订单看护轮询收口）
-  ElMessage.success('已到达目的地，保持静止即可演示自动锁车')
-})
+} = useSimMovement(
+  () => {
+    // 到达目的地：定格原地继续上报，正好演示静止超时自动锁车（订单看护轮询收口）
+    ElMessage.success('已到达目的地，保持静止即可演示自动锁车')
+  },
+  () => {
+    // 路线规划失败（ADR 0009）：回退直线前进，演示不中断
+    ElMessage.warning('骑行路线规划失败，将按直线前进')
+  },
+)
 
 // 模拟位置变化（选点 / 插值推进）同步「当前位置」标记
 watch(simPosition, (pos) => {
@@ -368,9 +380,12 @@ watch(simDestination, (pos) => {
   }
 })
 
-// 到达后车辆已停在终点，橙色「终点」标记不再有指向意义，随即移除
+// 到达后车辆已停在终点，橙色「终点」标记与路线引导虚线不再有指向意义，随即移除
 watch(simArrived, (on) => {
-  if (on) clearDestMarker()
+  if (on) {
+    clearDestMarker()
+    clearRouteLine()
+  }
 })
 
 // 目的地标记（橙色「终点」）：由上面的 watch 按 simDestination 增删，这里只管
@@ -391,6 +406,38 @@ function clearDestMarker() {
   if (destMarker) {
     map.remove(destMarker)
     destMarker = null
+  }
+}
+
+// 规划路线引导虚线（ADR 0009）：与「终点」标记同生命周期，由引擎路线状态派生——
+// 规划成功 / 换点重画（watch simRoutePath），直线回退 / 清除 / 到达即移除
+let routeLine = null
+
+watch(simRoutePath, (pts) => {
+  if (pts && map && pts.length >= 2) {
+    drawRouteLine(pts)
+  } else {
+    clearRouteLine()
+  }
+})
+
+function drawRouteLine(pts) {
+  clearRouteLine()
+  routeLine = new AMap.Polyline({
+    path: pts,
+    strokeColor: '#e6a23c',
+    strokeWeight: 4,
+    strokeOpacity: 0.7,
+    strokeStyle: 'dashed',
+    zIndex: 40, // 压在蓝色轨迹线（默认 50）之下：引导是计划、轨迹是事实
+  })
+  map.add(routeLine)
+}
+
+function clearRouteLine() {
+  if (routeLine) {
+    map.remove(routeLine)
+    routeLine = null
   }
 }
 
@@ -508,7 +555,9 @@ async function onSettle(order) {
 }
 
 // ============================================================
-// 生命周期：挂载（先地图后恢复） / 卸载清理
+// 生命周期：挂载（先地图后恢复）/ 激活对账 / 登出清态 / 卸载清理。
+// 本页被 keep-alive 缓存（ADR 0010）：切走只失活不卸载，上报与订单看护
+// 定时器不停表——模拟移动在后台照常推进，订单被系统结束时结算通知全局弹出
 // ============================================================
 onMounted(async () => {
   await initMap()
@@ -521,6 +570,50 @@ onMounted(async () => {
     /* 拦截器已弹错：保持找车面板 */
   }
 })
+
+onActivated(() => {
+  // 首次挂载（地图未就绪）由 onMounted 全量恢复，跳过；此后每次切回做轻量对账
+  if (!map || !user.isLoggedIn) return
+  // DOM 重新插入文档后让高德按容器尺寸自适应重绘一次（防御性）
+  window.dispatchEvent(new Event('resize'))
+  loadAbnormalOrders().catch(() => {})
+  // 无进行中订单时尝试恢复（换号重登后等同首次进入；有单则后台轮询已保持事实）
+  if (!currentOrder.value) {
+    ridesApi
+      .currentOrder({ silent: true })
+      .then(({ data }) => {
+        if (data) enterRiding(data)
+      })
+      .catch(() => {})
+  }
+})
+
+// 登出 / 改密即吊销登录态（ADR 0007）：缓存实例立即停表并回到无痕初始态——
+// 防止上一个账号的定时器继续打接口（401 风暴）与换号数据串台（ADR 0010）
+watch(
+  () => user.isLoggedIn,
+  (loggedIn) => {
+    if (loggedIn) return
+    exitRiding()
+    resetSimMovement()
+    abnormalOrders.value = []
+    nearbyBikes.value = []
+    reportedPoints.value = 0
+    clearBikeMarkers()
+    if (meMarker) {
+      map.remove(meMarker)
+      meMarker = null
+    }
+    if (trackPolyline) {
+      map.remove(trackPolyline)
+      trackPolyline = null
+    }
+    detailVisible.value = false
+    endDialogVisible.value = false
+    lastPosition = null
+    if (!sim.simMode) locate()
+  },
+)
 
 onBeforeUnmount(() => {
   stopReportTimer()
@@ -548,6 +641,7 @@ onBeforeUnmount(() => {
           :has-position="!!simPosition"
           :moving="simMoving"
           :arrived="simArrived"
+          :planning="simPlanning"
           :remaining-m="simRemainingM"
           @stop="clearDestination"
         />

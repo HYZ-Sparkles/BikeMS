@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useSimStore } from '../stores/sim'
@@ -14,12 +14,26 @@ const router = useRouter()
 const SIM_POLL_INTERVAL_MS = 5000
 let simTimer = null
 
-onMounted(() => {
+// keep-alive 内嵌时（地图骑行页被缓存，ADR 0010）首挂载 onMounted 与
+// onActivated 都会触发、切走 / 切回触发 deactivated / activated——起停
+// 幂等，保证任一时刻至多一份轮询（不与当前页面实例双份轮询）
+function startPoll() {
+  if (simTimer) return
   sim.refresh()
   simTimer = setInterval(() => sim.refresh(), SIM_POLL_INTERVAL_MS)
-})
+}
 
-onBeforeUnmount(() => clearInterval(simTimer))
+function stopPoll() {
+  if (simTimer) {
+    clearInterval(simTimer)
+    simTimer = null
+  }
+}
+
+onMounted(startPoll)
+onActivated(startPoll)
+onDeactivated(stopPoll)
+onBeforeUnmount(stopPoll)
 
 async function onLogout() {
   user.logout() // JWT 无状态，退出即前端清除登录态
