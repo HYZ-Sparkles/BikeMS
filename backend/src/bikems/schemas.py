@@ -522,3 +522,21 @@ class HandleFaultResponse(BaseModel):
     action: Literal["repair", "scrap"]
     bike_status: int
     handled_time: datetime
+
+
+# ============================================================
+# Monitor map（工单 12）
+# ============================================================
+class MonitorBikePoint(BaseModel):
+    """监控地图单车辆点位（GET /admin/bikes/monitor 行，字段精简——全量 7.9 万行
+    进响应，多一列就多一截传输）。
+
+    x/y 位置口径（见 routers/admin.py 的 monitor_bikes）：骑行中（status=1）=
+    进行中订单轨迹尾点；其余状态 = bikes.current_x/current_y。从未骑过且无定格
+    位置的车两坐标为 null（导入数据不会出现），前端跳过不渲染。
+    """
+
+    bike_id: int
+    status: int = Field(description="车辆状态：0 正常 / 1 骑行中 / 2 故障 / 3 报废")
+    x: float | None = Field(description="位置经度（GCJ-02）；无位置为 null")
+    y: float | None = Field(description="位置纬度（GCJ-02）；无位置为 null")

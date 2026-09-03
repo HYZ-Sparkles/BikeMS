@@ -1,6 +1,7 @@
 <script setup>
 import AppHeader from '../components/AppHeader.vue'
 import FaultPanel from './admin/FaultPanel.vue'
+import MonitorPanel from './admin/MonitorPanel.vue'
 import OngoingOrdersPanel from './admin/OngoingOrdersPanel.vue'
 import OverviewPanel from './admin/OverviewPanel.vue'
 import StatsPanel from './admin/StatsPanel.vue'
@@ -12,11 +13,13 @@ import StatsPanel from './admin/StatsPanel.vue'
   <el-container class="page" direction="vertical">
     <AppHeader />
     <el-main class="main">
-      <!-- 管理后台各功能一栏一票：后续工单（12 监控地图）在此追加 tab-pane +
-           面板组件即可 -->
+      <!-- 管理后台各功能一栏一票：后续工单在此追加 tab-pane + 面板组件即可 -->
       <el-tabs>
         <el-tab-pane label="运营统计" lazy>
           <OverviewPanel />
+        </el-tab-pane>
+        <el-tab-pane label="车辆监控" lazy>
+          <MonitorPanel />
         </el-tab-pane>
         <el-tab-pane label="用户/车辆统计" lazy>
           <StatsPanel />

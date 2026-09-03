@@ -1,5 +1,6 @@
 """管理后台路由：``/admin`` 用户/车辆统计、任意用户流水查询（工单 13）；
-进行中订单与强制结束（工单 07）；待处理报修列表与处理闭环（工单 08）。
+进行中订单与强制结束（工单 07）；待处理报修列表与处理闭环（工单 08）；
+车辆监控点位（工单 12）。
 
 统计口径：
 - 用户骑行统计读视图 ``v_user_ride_stats``（四项指标的详细口径见 sql/views.sql：
@@ -33,6 +34,7 @@ from bikems.schemas import (
     AdminFaultsResponse,
     HandleFaultRequest,
     HandleFaultResponse,
+    MonitorBikePoint,
     OngoingOrderItem,
     OngoingOrdersResponse,
     SettlementResponse,
@@ -380,3 +382,59 @@ async def handle_fault(
         bike_status=row,
         handled_time=handled_time,
     )
+
+
+# ============================================================
+# 车辆监控地图（工单 12）
+# ============================================================
+@router.get("/bikes/monitor", response_model=list[MonitorBikePoint])
+async def monitor_bikes(
+    _: Annotated[User, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_: int | None = Query(
+        default=None, alias="status", ge=0, le=3,
+        description="车辆状态（0 正常/1 骑行中/2 故障/3 报废），缺省全部",
+    ),
+) -> list[MonitorBikePoint]:
+    """全量车辆监控点位（管理后台地图监控数据源，前端点聚合渲染）。
+
+    位置口径（bikes/orders 表即口径，不建视图）：
+    - 骑行中（status=1）= 该车进行中订单（orders.status=0）的轨迹尾点——实时
+      位置随上报移动；尚未上报过轨迹（NULL/空数组）回退订单起点，再回退定格
+      位置（正常业务下不会走到最后一级，仅数据不一致时兜底不炸）；
+    - 其余状态 = bikes.current_x/current_y（关锁结算定格的最近一次骑行终点，
+      历史导入车即其最后一单终点）。
+    一条 SQL（LEFT JOIN LATERAL）出全量：只取 4 列精简响应体积；LATERAL 子查询
+    内带 b.status=1 谓词——非骑行车不碰 orders（79 万行订单表零扫描）；轮询
+    ?status=1 走 idx_bikes_status + 进行中订单唯一部分索引，只拉极少量行。
+    """
+    where = ""
+    params: dict[str, object] = {}
+    if status_ is not None:
+        where = "WHERE b.status = :status"
+        params["status"] = status_
+
+    rows = (
+        await db.execute(
+            text(
+                "SELECT b.bike_id, b.status,"
+                " CASE WHEN b.status = 1 THEN COALESCE(t.tx, t.sx, b.current_x)"
+                "      ELSE b.current_x END AS x,"
+                " CASE WHEN b.status = 1 THEN COALESCE(t.ty, t.sy, b.current_y)"
+                "      ELSE b.current_y END AS y"
+                " FROM bikes b"
+                " LEFT JOIN LATERAL ("
+                "     SELECT od.start_location_x AS sx, od.start_location_y AS sy,"
+                "            (od.track -> -1 ->> 0)::double precision AS tx,"
+                "            (od.track -> -1 ->> 1)::double precision AS ty"
+                "     FROM orders od"
+                "     WHERE od.bike_id = b.bike_id AND od.status = 0 AND b.status = 1"
+                "     LIMIT 1"
+                " ) t ON TRUE"
+                f" {where}"
+                " ORDER BY b.bike_id"
+            ),
+            params,
+        )
+    ).mappings().all()
+    return [MonitorBikePoint.model_validate(dict(r)) for r in rows]
