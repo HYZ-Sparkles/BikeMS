@@ -12,12 +12,14 @@ import StatsPanel from './admin/StatsPanel.vue'
        不加会被当作横向布局，页头挤成左侧窄块 -->
   <el-container class="page" direction="vertical">
     <AppHeader />
+    <!-- 页面头部（Cowboy 模式，DESIGN.md）：小眉题 + 大标题。放在 el-main 滚动区
+         之外固定不动：各 tab 内容高度不同（表格/图表/地图），若放进滚动区，切 tab
+         时滚动条与滚动位置变化会把标题拉扯移动 -->
+    <div class="page-head rise-in admin-head">
+      <div class="overline">Admin Console</div>
+      <h1 class="headline">管理后台</h1>
+    </div>
     <el-main class="main">
-      <!-- 页面头部（Cowboy 模式，DESIGN.md）：小眉题 + 大标题，与 tab 导航分层 -->
-      <div class="page-head rise-in">
-        <div class="overline">Admin Console</div>
-        <h1 class="headline">管理后台</h1>
-      </div>
       <!-- 管理后台各功能一栏一票：后续工单在此追加 tab-pane + 面板组件即可 -->
       <el-tabs class="admin-tabs">
         <el-tab-pane label="运营统计" lazy>
@@ -44,11 +46,17 @@ import StatsPanel from './admin/StatsPanel.vue'
 .page {
   height: 100%;
 }
+.admin-head {
+  box-sizing: border-box;
+  padding: 24px 20px 0;
+}
 .main {
-  /* el-main 自带 padding 改由内容区统一节奏：页头与 tab 间距 20px */
-  padding-top: 24px;
+  padding-top: 8px;
+  /* 各 tab 内容高度不一，滚动条出现/消失会让内容宽度跳一次（tab 下横线随之
+     拉伸收缩）；预留滚动条槽位保持内容宽度稳定 */
+  scrollbar-gutter: stable;
 }
 .admin-tabs {
-  margin-top: 8px;
+  margin-top: 4px;
 }
 </style>
