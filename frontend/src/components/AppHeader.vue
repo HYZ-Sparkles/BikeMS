@@ -76,6 +76,10 @@ async function onLogout() {
   justify-content: space-between;
   border-bottom: 1px solid var(--el-border-color-light);
   background: #fff;
+  /* 兄弟 el-main 是 flex:1 1 auto（basis=内容自然高度），管理后台/用户管理
+     各 tab 内容高度不同且常超容器，flex 收缩按 basis 加权分摊会把 header 与
+     横幅压扁、页面标题随之上下漂移——头部固定不参与收缩 */
+  flex-shrink: 0;
 }
 .left {
   display: flex;
@@ -98,5 +102,7 @@ async function onLogout() {
 }
 .sim-banner {
   --el-alert-padding-with-title: 6px 16px;
+  /* 同 .app-header：横幅高度固定，不随兄弟 el-main 的内容高度被 flex 压缩 */
+  flex-shrink: 0;
 }
 </style>

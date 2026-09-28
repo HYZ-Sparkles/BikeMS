@@ -49,6 +49,8 @@ import StatsPanel from './admin/StatsPanel.vue'
 .admin-head {
   box-sizing: border-box;
   padding: 24px 20px 0;
+  /* 同 AppHeader：页头不参与 flex 收缩，切 tab 时纹丝不动 */
+  flex-shrink: 0;
 }
 .main {
   padding-top: 8px;
