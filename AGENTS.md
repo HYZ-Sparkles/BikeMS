@@ -4,6 +4,7 @@
 - 前后端代码中各有 README.md 记录代码的概要和复用方法。注意代码最大复用方法。
 - 可以从 helper/ 中的成熟开源项目中学习优秀代码思路
 - 后端代码使用uv管理Python环境，时刻注意运行都是 "uv run ..."
+- 阶段性git commit，但是git push 由我自行决定
 
 ## Agent skills
 
