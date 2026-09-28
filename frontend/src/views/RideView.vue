@@ -632,19 +632,23 @@ onBeforeUnmount(() => {
     <AppHeader />
     <el-main class="main">
       <div ref="mapEl" class="map"></div>
+      <!-- 侧栏浮层（ADR 0011）：地图全幅铺底，面板改悬浮白卡；容器自身
+           pointer-events:none，卡片间空隙的拖拽/缩放直接落到地图上 -->
       <div class="sidebar">
-        <!-- 模拟模式（工单 10）：开关一键切全局演示刻度；开启后显示选点定位 /
-             目的地插值移动控件（速度可调，每 1 秒一步随上报节奏前进） -->
-        <SimControls
-          v-model:speed="simSpeed"
-          :riding="!!currentOrder"
-          :has-position="!!simPosition"
-          :moving="simMoving"
-          :arrived="simArrived"
-          :planning="simPlanning"
-          :remaining-m="simRemainingM"
-          @stop="clearDestination"
-        />
+        <div class="float-card">
+          <!-- 模拟模式（工单 10）：开关一键切全局演示刻度；开启后显示选点定位 /
+               目的地插值移动控件（速度可调，每 1 秒一步随上报节奏前进） -->
+          <SimControls
+            v-model:speed="simSpeed"
+            :riding="!!currentOrder"
+            :has-position="!!simPosition"
+            :moving="simMoving"
+            :arrived="simArrived"
+            :planning="simPlanning"
+            :remaining-m="simRemainingM"
+            @stop="clearDestination"
+          />
+        </div>
         <!-- 未结清异常订单横幅（ADR 0004）：常驻顶部，充值后在此主动结算 -->
         <el-alert
           v-for="o in abnormalOrders"
@@ -667,14 +671,15 @@ onBeforeUnmount(() => {
             <el-button size="small" text @click="router.push({ name: 'me' })">去充值</el-button>
           </div>
         </el-alert>
-        <RidePanel
-          v-if="currentOrder"
-          :order="currentOrder"
-          :points="reportedPoints"
-          :ending="ending"
-          @end="onEndClick"
-        />
-        <template v-else>
+        <div v-if="currentOrder" class="float-card">
+          <RidePanel
+            :order="currentOrder"
+            :points="reportedPoints"
+            :ending="ending"
+            @end="onEndClick"
+          />
+        </div>
+        <div v-else class="float-card">
           <div class="panel-title">附近车辆</div>
           <div class="search-row">
             <el-select v-model="radius" style="width: 110px" @change="nearbyBikes = []">
@@ -696,7 +701,7 @@ onBeforeUnmount(() => {
               <span class="bike-rides">已骑 {{ bike.total_rides }} 次</span>
             </li>
           </ul>
-        </template>
+        </div>
       </div>
     </el-main>
 
@@ -787,28 +792,57 @@ onBeforeUnmount(() => {
 .page {
   height: 100%;
 }
+/* 全幅地图 + 右侧浮层面板（ADR 0011）：main 相对定位作地图画布，
+   面板列绝对悬浮其上；溢出隐藏沿用，不出现页面级滚动条 */
 .main {
-  display: flex;
+  position: relative;
   padding: 0;
-  overflow: hidden; /* 地图充满主区域，不出现滚动条 */
+  overflow: hidden;
 }
 .map {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
+  position: absolute;
+  inset: 0;
 }
 .sidebar {
-  flex-shrink: 0;
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
   box-sizing: border-box;
-  width: 340px;
-  height: 100%;
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   overflow-y: auto;
+  z-index: 1;
+  /* 空隙穿透：容器不接事件，只有卡片本身可交互（下方注释） */
+  pointer-events: none;
+}
+.sidebar > * {
+  pointer-events: auto;
+  flex-shrink: 0;
+  animation: rise-in var(--motion-slow) var(--ease-out) both;
+}
+.sidebar > *:nth-child(2) {
+  animation-delay: 60ms;
+}
+.sidebar > *:nth-child(3) {
+  animation-delay: 120ms;
+}
+.sidebar > *:nth-child(n + 4) {
+  animation-delay: 180ms;
+}
+/* 悬浮白卡：近实心白 + 柔和大阴影 + 轻磨砂，与暖色底图分层 */
+.float-card {
   padding: 16px;
-  border-left: 1px solid var(--el-border-color-light);
-  background: #fff;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 8px 32px rgba(29, 29, 29, 0.12);
+  backdrop-filter: blur(6px);
 }
 .abnormal-banner {
-  margin-bottom: 12px;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(29, 29, 29, 0.12);
 }
 .banner-actions {
   display: flex;
@@ -837,6 +871,7 @@ onBeforeUnmount(() => {
   padding: 9px 8px;
   border-bottom: 1px solid var(--el-border-color-lighter);
   cursor: pointer;
+  transition: background var(--motion-fast) ease;
 }
 .bike-list li:hover {
   background: var(--el-fill-color-light);

@@ -80,12 +80,13 @@ async function onLogout() {
 .left {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 20px;
 }
 .brand {
   font-size: 18px;
-  font-weight: 700;
-  color: var(--el-color-primary);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--el-text-color-primary);
 }
 .right {
   display: flex;

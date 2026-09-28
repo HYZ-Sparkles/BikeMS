@@ -1,7 +1,163 @@
+/* BikeMS 全局主题 —— 设计基准见 frontend/DESIGN.md（Cowboy Connect 设计系统提取）。
+   仅覆盖 Element Plus CSS 变量与基础观感，不动组件结构；逐页适配在其上进行。 */
+
+:root {
+  /* ---- 动效 tokens（克制预算，ADR 0011）：150–320ms、ease-out、无常驻动画 ---- */
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-slow: 320ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+
+  /* 主操作色：Cowboy 近黑（一切 CTA/选中态为黑），附 El Plus 需要的灰阶 */
+  --el-color-primary: #1d1d1d;
+  --el-color-primary-light-3: #616161;
+  --el-color-primary-light-5: #8e8e8e;
+  --el-color-primary-light-7: #bbbbbb;
+  --el-color-primary-light-8: #d2d2d2;
+  --el-color-primary-light-9: #e8e8e8;
+  --el-color-primary-dark-2: #171717;
+
+  /* 告警红：截图观察的降饱和近似（地图红点/碰撞环） */
+  --el-color-danger: #d24536;
+  --el-color-danger-light-3: #e07d72;
+  --el-color-danger-light-5: #e9a29b;
+  --el-color-danger-light-7: #f2c7c3;
+  --el-color-danger-light-8: #f6dad7;
+  --el-color-danger-light-9: #fbeceb;
+  --el-color-danger-dark-2: #a8372b;
+
+  /* 成功绿：低饱和森林绿（"Well done" 横幅） */
+  --el-color-success: #3e7c4f;
+  --el-color-success-light-3: #78a384;
+  --el-color-success-light-5: #9fbea7;
+  --el-color-success-light-7: #c5d8ca;
+  --el-color-success-light-8: #d8e5dc;
+  --el-color-success-light-9: #ecf2ed;
+  --el-color-success-dark-2: #32633f;
+
+  /* 信息灰：次要文字/链接同源 */
+  --el-color-info: #6b7280;
+  --el-color-info-light-3: #979ca6;
+  --el-color-info-light-5: #b5b9c0;
+  --el-color-info-light-7: #d3d5d9;
+  --el-color-info-light-8: #e1e3e6;
+  --el-color-info-light-9: #f0f1f2;
+  --el-color-info-dark-2: #565b66;
+
+  /* 文字：主 #1D1D1D / 次 #6B7280（branding textPrimary/link） */
+  --el-text-color-primary: #1d1d1d;
+  --el-text-color-regular: #4a4a4a;
+  --el-text-color-secondary: #6b7280;
+
+  /* 暖灰 hairline 分隔线与页面底色 */
+  --el-border-color-lighter: #ebe9e4;
+  --el-border-color-light: #e5e3de;
+  --el-bg-color-page: #f6f5f2;
+
+  /* 圆角：输入件保持锐利 4px，卡片 12px（截图白卡观察值） */
+  --el-border-radius-base: 4px;
+  --el-card-border-radius: 12px;
+}
+
 html,
 body,
 #app {
   height: 100%;
   margin: 0;
   font-family: 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background-color: #f6f5f2;
+  color: #1d1d1d;
+}
+
+/* Cowboy 主/次按钮均为胶囊形（radius 9999px），全局生效 */
+.el-button {
+  border-radius: 9999px;
+}
+
+/* 大标题基调：中字重 + 微收紧字距（展示级字号由各页面按 DESIGN.md 设定） */
+h1,
+h2,
+h3 {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+/* ---- 路由切换过渡（App.vue）：交叉淡化 + 轻微位移；离场页绝对定位叠在
+        #app 上，让位给进场页，避免交叉期间布局跳动 ---- */
+#app {
+  position: relative;
+  /* 过渡的 translateY 会把 100% 高的页面顶出 ~10px 溢出，若不裁剪，
+     body 滚动条会在过渡期间出现又消失——整页内容随之左右跳动一次。
+     各页面均为 100% 高 + 内部滚动（el-main/sidebar），body 无需滚动 */
+  overflow: hidden;
+}
+.page-enter-active,
+.page-leave-active {
+  transition:
+    opacity var(--motion-base) ease,
+    transform var(--motion-base) var(--ease-out);
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(10px);
+}
+.page-leave-active {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* ---- 入场动画原语：淡入上浮，配内联 animation-delay 做 stagger 交错 ---- */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise-in {
+  animation: rise-in var(--motion-slow) var(--ease-out) both;
+}
+
+/* ---- 页面头部（Cowboy 模式）：小眉题 + 大标题，管理后台等页面复用 ---- */
+.page-head .overline {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--el-text-color-secondary);
+}
+.page-head .headline {
+  margin: 4px 0 0;
+  font-size: 28px;
+  line-height: 1.15;
+  color: var(--el-text-color-primary);
+}
+.page-head .sub {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+/* ---- 卡片悬停微交互：轻浮起 + 柔和阴影渐显（全站 el-card 统一） ---- */
+.el-card {
+  transition:
+    transform var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out);
+}
+.el-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 28px rgba(29, 29, 29, 0.08);
 }

@@ -56,11 +56,15 @@ async function onRegister() {
 </script>
 
 <template>
+  <!-- Cowboy hero 模式（DESIGN.md）：眉题 + 大标题 + 白卡表单，居中单列；
+       表单逻辑与校验规则不动，只重排视觉结构 -->
   <div class="login-page">
-    <el-card class="login-card">
-      <template #header>
-        <div class="card-title">BikeMS 共享单车管理系统</div>
-      </template>
+    <div class="login-hero">
+      <div class="overline rise-in">BikeMS · 共享单车管理系统</div>
+      <h1 class="headline rise-in" style="animation-delay: 70ms">城市骑行，一触即达</h1>
+      <p class="sub rise-in" style="animation-delay: 140ms">登录或注册，从附近的单车开始你的行程</p>
+    </div>
+    <el-card class="login-card rise-in" style="animation-delay: 210ms">
       <el-tabs v-model="activeTab" stretch>
         <el-tab-pane label="登录" name="login">
           <el-form ref="loginFormRef" :model="loginForm" label-position="top" @keyup.enter="onLogin">
@@ -98,20 +102,46 @@ async function onRegister() {
 <style scoped>
 .login-page {
   height: 100%;
+  box-sizing: border-box;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #e8f1ff 0%, #f5f7fa 100%);
+  padding: 24px;
+  /* 暖白底 + 顶部蜜桃色柔光：Cowboy 奶油渐变面板的克制近似 */
+  background:
+    radial-gradient(900px 480px at 50% -8%, rgba(238, 210, 172, 0.5), transparent 70%),
+    #f6f5f2;
+}
+.login-hero {
+  text-align: center;
+  margin-bottom: 28px;
+}
+.login-hero .overline {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--el-text-color-secondary);
+}
+.login-hero .headline {
+  margin: 10px 0 0;
+  font-size: clamp(34px, 5vw, 52px);
+  line-height: 1.08;
+  color: var(--el-text-color-primary);
+}
+.login-hero .sub {
+  margin: 12px 0 0;
+  font-size: 14px;
+  color: var(--el-text-color-secondary);
 }
 .login-card {
   width: 400px;
-}
-.card-title {
-  font-size: 18px;
-  font-weight: 700;
-  text-align: center;
+  max-width: 100%;
+  border: none;
+  border-radius: 16px;
+  box-shadow: 0 16px 48px rgba(29, 29, 29, 0.09);
 }
 .submit {
   width: 100%;
+  margin-top: 4px;
 }
 </style>

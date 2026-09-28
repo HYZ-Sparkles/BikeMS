@@ -5,6 +5,7 @@ import * as echarts from 'echarts'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 import { statsApi } from '../../api/stats'
+import { useCountUp } from '../../utils/countup'
 import { loadAMap, SHANGHAI_CENTER } from '../../utils/amap'
 
 // ============================================================
@@ -12,6 +13,14 @@ import { loadAMap, SHANGHAI_CENTER } from '../../utils/amap'
 // ============================================================
 const overview = ref(null)
 const overviewLoading = ref(false)
+
+// 整数口径的统计走 count-up（ADR 0011 特效清单③）；金额是 Decimal 字符串，
+// 直接展示不做数值动画
+const userCount = useCountUp(computed(() => overview.value?.user_count ?? null))
+const bikeTotal = useCountUp(computed(() => overview.value?.bike_total ?? null))
+const todayOrders = useCountUp(computed(() => overview.value?.today_order_count ?? null))
+const totalOrders = useCountUp(computed(() => overview.value?.total_order_count ?? null))
+const pendingFaults = useCountUp(computed(() => overview.value?.pending_fault_count ?? null))
 
 async function fetchOverview() {
   overviewLoading.value = true
@@ -48,6 +57,9 @@ async function fetchDaily() {
       // （也渲染在网格上方）彻底分层，不再互相压盖
       legend: { data: ['订单量', '收入（元）'], top: 8 },
       grid: { left: 64, right: 64, top: 72, bottom: 40 },
+      // 加载动效（ADR 0011 特效清单⑤）：整体 0.7s 缓出，柱/线按序交错进场
+      animationDuration: 700,
+      animationEasing: 'cubicOut',
       xAxis: { type: 'category', data: items.map((i) => i.day) },
       // 左轴订单量（整数刻度），右轴收入（元）
       yAxis: [
@@ -59,6 +71,7 @@ async function fetchDaily() {
           name: '订单量',
           type: 'bar',
           barMaxWidth: 32,
+          animationDelay: (idx) => idx * 24,
           data: items.map((i) => i.order_count),
         },
         {
@@ -66,6 +79,7 @@ async function fetchDaily() {
           type: 'line',
           yAxisIndex: 1,
           smooth: true,
+          animationDelay: (idx) => idx * 24 + 120,
           // 收入是 Decimal 字符串，转数值交给 ECharts
           data: items.map((i) => Number(i.income)),
         },
@@ -178,51 +192,52 @@ onUnmounted(() => {
 
 <template>
   <div v-loading="overviewLoading">
-    <!-- 总览卡片行：第一行用户/车辆/今日订单/累计订单，第二行资金与报修 -->
+    <!-- 总览卡片行：第一行用户/车辆/今日订单（深灰重点卡）/累计订单，第二行资金与报修。
+         整数卡走 count-up；入场按 60ms 步长 stagger 交错上浮 -->
     <el-row :gutter="12" class="stat-row">
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 0ms">
           <div class="stat-label">用户总数</div>
-          <div class="stat-value">{{ overview?.user_count ?? '-' }}</div>
+          <div class="stat-value">{{ userCount ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 60ms">
           <div class="stat-label">车辆总数</div>
-          <div class="stat-value">{{ overview?.bike_total ?? '-' }}</div>
+          <div class="stat-value">{{ bikeTotal ?? '-' }}</div>
           <div class="stat-sub">{{ bikeStatusText }}</div>
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card stat-card--dark rise-in" style="animation-delay: 120ms">
           <div class="stat-label">今日订单</div>
-          <div class="stat-value">{{ overview?.today_order_count ?? '-' }}</div>
+          <div class="stat-value">{{ todayOrders ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 180ms">
           <div class="stat-label">累计订单</div>
-          <div class="stat-value">{{ overview?.total_order_count ?? '-' }}</div>
+          <div class="stat-value">{{ totalOrders ?? '-' }}</div>
         </el-card>
       </el-col>
     </el-row>
     <el-row :gutter="12" class="stat-row">
       <el-col :span="8">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 240ms">
           <div class="stat-label">累计充值（元）</div>
           <div class="stat-value">{{ overview?.total_recharge ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="8">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 300ms">
           <div class="stat-label">累计消费（元）</div>
           <div class="stat-value">{{ overview?.total_consumption ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="8">
-        <el-card shadow="never" class="stat-card">
+        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 360ms">
           <div class="stat-label">待处理报修</div>
-          <div class="stat-value">{{ overview?.pending_fault_count ?? '-' }}</div>
+          <div class="stat-value">{{ pendingFaults ?? '-' }}</div>
         </el-card>
       </el-col>
     </el-row>
@@ -308,16 +323,31 @@ onUnmounted(() => {
   font-size: 13px;
 }
 
+/* 大数字卡（DESIGN.md）：32px 中字重 + 等宽数字 + 微收紧字距 */
 .stat-card .stat-value {
-  font-size: 26px;
-  font-weight: 600;
-  margin-top: 4px;
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .stat-card .stat-sub {
   color: #909399;
   font-size: 12px;
   margin-top: 4px;
+}
+
+/* 深灰重点卡（Cowboy 深灰数据卡点缀）：今日订单 */
+.stat-card--dark {
+  --el-card-bg-color: #353535;
+  border-color: transparent;
+}
+.stat-card--dark .stat-label {
+  color: rgba(255, 255, 255, 0.6);
+}
+.stat-card--dark .stat-value {
+  color: #fff;
 }
 
 .section {
