@@ -193,29 +193,31 @@ onUnmounted(() => {
 <template>
   <div v-loading="overviewLoading">
     <!-- 总览卡片行：第一行用户/车辆/今日订单（深灰重点卡）/累计订单，第二行资金与报修。
-         整数卡走 count-up；入场按 60ms 步长 stagger 交错上浮 -->
+         整数卡走 count-up；按用户反馈不做 rise-in 交错入场：切换 tab 时卡片直接显示，
+         与下方每日订单统计/热力图一致，避免「上面逐张上浮、下面直接出现」的割裂感
+         （ADR 0011 后续修订）。数字 count-up 与 ECharts 加载动画保留 -->
     <el-row :gutter="12" class="stat-row">
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 0ms">
+        <el-card shadow="never" class="stat-card">
           <div class="stat-label">用户总数</div>
           <div class="stat-value">{{ userCount ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 60ms">
+        <el-card shadow="never" class="stat-card">
           <div class="stat-label">车辆总数</div>
           <div class="stat-value">{{ bikeTotal ?? '-' }}</div>
           <div class="stat-sub">{{ bikeStatusText }}</div>
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card stat-card--dark rise-in" style="animation-delay: 120ms">
+        <el-card shadow="never" class="stat-card stat-card--dark">
           <div class="stat-label">今日订单</div>
           <div class="stat-value">{{ todayOrders ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 180ms">
+        <el-card shadow="never" class="stat-card">
           <div class="stat-label">累计订单</div>
           <div class="stat-value">{{ totalOrders ?? '-' }}</div>
         </el-card>
@@ -223,19 +225,19 @@ onUnmounted(() => {
     </el-row>
     <el-row :gutter="12" class="stat-row">
       <el-col :span="8">
-        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 240ms">
+        <el-card shadow="never" class="stat-card">
           <div class="stat-label">累计充值（元）</div>
           <div class="stat-value">{{ overview?.total_recharge ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="8">
-        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 300ms">
+        <el-card shadow="never" class="stat-card">
           <div class="stat-label">累计消费（元）</div>
           <div class="stat-value">{{ overview?.total_consumption ?? '-' }}</div>
         </el-card>
       </el-col>
       <el-col :span="8">
-        <el-card shadow="never" class="stat-card rise-in" style="animation-delay: 360ms">
+        <el-card shadow="never" class="stat-card">
           <div class="stat-label">待处理报修</div>
           <div class="stat-value">{{ pendingFaults ?? '-' }}</div>
         </el-card>
