@@ -1,5 +1,5 @@
 # BikeMS
-本项目基于 https://github.com/ChiaroShiro/TJU-DBD2025-bike-sharing 重构，是一个简单的共享单车管理系统。
+本项目基于 [同济大学-数据库课程设计-共享单车系统](https://github.com/ChiaroShiro/TJU-DBD2025-bike-sharing) 重构，是一个简单的共享单车管理系统。
 
 ## 快速开始
 本项目使用postgreSQL数据库，在进行项目复现时具备前置工作：
@@ -138,32 +138,33 @@ npm run dev        # http://localhost:5173（/api 代理到后端 8000）
 | bike_id | BIGINT | 外键 → bikes，非空，级联删除 |
 | start_time | TIMESTAMP | 非空；计费起点 |
 | end_time | TIMESTAMP | 可空；关锁时写入 |
-| start_x, start_y | DOUBLE PRECISION | 非空；开锁位置 |
-| end_x, end_y | DOUBLE PRECISION | 可空；关锁位置 |
+| start_location_x, start_location_y | DOUBLE PRECISION | 非空；开锁位置 |
+| end_location_x, end_location_y | DOUBLE PRECISION | 可空；关锁位置 |
 | track | JSONB | 可空；轨迹点按时间追加，最新点即骑行中车辆的实时位置 |
 | status | SMALLINT | 0 进行中 / 1 已完成 / 2 异常(待支付挂起)，CHECK，默认 0 |
 | distance | DOUBLE PRECISION | 可空；结算时写入的轨迹长度（结算产物），历史订单由 init_db 估算回填 |
+
 ### faults(故障报修)
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| report_id | BIGSERIAL | 主键 |
+| fault_id | BIGSERIAL | 主键 |
 | bike_id | BIGINT | 外键 → bikes，非空，级联删除 |
 | user_id | BIGINT | 外键 → users，SET NULL(保留故障历史) |
-| fault_type | SMALLINT | 1 刹车 / 2 轮胎 / 3 车锁 / 4 其他，CHECK，非空 |
-| description | TEXT | 可空；补充文字描述 |
-| report_time | TIMESTAMP | 默认当前时间 |
+| fault_type | SMALLINT | 0 刹车 / 1 轮胎 / 2 车锁 / 3 其他，CHECK，非空 |
+| description | VARCHAR(500) | 可空；补充文字描述 |
+| create_time | TIMESTAMP | 非空；提交时间，由应用层写入 naive UTC |
 | status | SMALLINT | 0 待处理 / 1 已处理，CHECK，默认 0 |
-| handle_time | TIMESTAMP | 可空；处理时写入 |
+| handled_time | TIMESTAMP | 可空；处理时写入 |
 
 ### transactions(交易流水)
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| trans_id | BIGSERIAL | 主键 |
+| transaction_id | BIGSERIAL | 主键 |
 | user_id | BIGINT | 外键 → users，非空，级联删除 |
 | amount | DECIMAL(10,2) | 非空；充值为正、消费为负 |
-| type | SMALLINT | 1 消费 / 2 充值，CHECK |
-| related_id | BIGINT | 可空；消费流水关联的 order_id；外键 → orders |
-| create_time | TIMESTAMP | 默认当前时间 |
+| type | SMALLINT | 0 充值 / 1 消费，CHECK |
+| related_id | BIGINT | 可空；消费流水关联的 order_id；外键 → orders，订单删除时置空 |
+| create_time | TIMESTAMP | 非空；由应用层写入 naive UTC |
 
 ### app_config(业务参数)
 | 字段 | 类型 | 说明 |

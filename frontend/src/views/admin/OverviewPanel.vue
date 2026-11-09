@@ -173,6 +173,15 @@ watch([heatKind, heatRange], () => {
   }
 })
 
+// 供 AdminView 在「切回运营统计」或「故障处理改变数据」时主动刷新：
+// 卡片与每日图表立即重拉；热力图仅在图层就绪后重拉，避免与地图异步初始化竞态
+function refresh() {
+  fetchOverview()
+  fetchDaily()
+  if (heatLayer) fetchHeatmap()
+}
+defineExpose({ refresh })
+
 onMounted(async () => {
   await nextTick() // 等容器完成布局，图表/地图才有可用尺寸
   initDailyChart()

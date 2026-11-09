@@ -309,6 +309,9 @@ function drawTrack() {
 function exitRiding() {
   stopReportTimer()
   stopOrderWatch()
+  // 订单被系统结束（静止超时自动锁车 / 管理员强制结束）时，结束骑行弹窗
+  // 已失效：统一在退出骑行时收起，避免残留弹窗被重复提交
+  endDialogVisible.value = false
   currentOrder.value = null
   trackPoints.value = []
   reportedPoints.value = 0

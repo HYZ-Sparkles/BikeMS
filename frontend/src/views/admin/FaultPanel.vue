@@ -14,6 +14,8 @@ const loading = ref(false)
 const handlingId = ref(null)
 const detailVisible = ref(false)
 const detail = ref(null)
+// 处理动作会改变车辆四态与待处理报修数：通知父级刷新运营总览
+const emit = defineEmits(['handled'])
 
 async function load() {
   loading.value = true
@@ -57,6 +59,8 @@ async function onHandle(row, action) {
     )
     // 详情弹窗里发起的处理：随出队一并关闭，避免残留已处理行的旧快照
     if (detail.value?.fault_id === row.fault_id) detailVisible.value = false
+    // 车辆状态 / 待处理报修数已变化：运营总览立即重新拉数据
+    emit('handled')
     await load()
   } finally {
     handlingId.value = null

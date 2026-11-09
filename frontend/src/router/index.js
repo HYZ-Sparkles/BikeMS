@@ -20,7 +20,7 @@ const router = createRouter({
       path: '/ride',
       name: 'ride',
       component: () => import('../views/RideView.vue'),
-      meta: { auth: true },
+      meta: { auth: true, userOnly: true },
     },
     {
       path: '/admin',
@@ -44,6 +44,10 @@ router.beforeEach((to) => {
   }
   if (to.meta.admin && !user.isAdmin) {
     return { name: 'ride' }
+  }
+  // 管理员不进地图骑行界面：直接访问 /ride 时送回后台（README·身份认证）
+  if (to.meta.userOnly && user.isAdmin) {
+    return { name: 'admin' }
   }
   if (to.meta.guest && user.isLoggedIn) {
     return user.isAdmin ? '/admin' : '/ride'

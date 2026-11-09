@@ -1,10 +1,23 @@
 <script setup>
+import { ref, watch } from 'vue'
+
 import AppHeader from '../components/AppHeader.vue'
 import FaultPanel from './admin/FaultPanel.vue'
 import MonitorPanel from './admin/MonitorPanel.vue'
 import OngoingOrdersPanel from './admin/OngoingOrdersPanel.vue'
 import OverviewPanel from './admin/OverviewPanel.vue'
 import StatsPanel from './admin/StatsPanel.vue'
+
+// lazy tab 下的面板只在首次激活时挂载：运营总览切走再切回不会重新拉数据。
+// 切回该 tab、或故障处理改变了车辆/报修状态时，主动让总览重新拉一次。
+const activeTab = ref('overview')
+const overviewRef = ref(null)
+watch(activeTab, (name) => {
+  if (name === 'overview') overviewRef.value?.refresh()
+})
+function onDataChanged() {
+  overviewRef.value?.refresh()
+}
 </script>
 
 <template>
@@ -22,21 +35,21 @@ import StatsPanel from './admin/StatsPanel.vue'
         <h1 class="headline">管理后台</h1>
       </div>
       <!-- 管理后台各功能一栏一票：后续工单在此追加 tab-pane + 面板组件即可 -->
-      <el-tabs class="admin-tabs">
-        <el-tab-pane label="运营统计" lazy>
-          <OverviewPanel />
+      <el-tabs v-model="activeTab" class="admin-tabs">
+        <el-tab-pane label="运营统计" name="overview" lazy>
+          <OverviewPanel ref="overviewRef" />
         </el-tab-pane>
-        <el-tab-pane label="车辆监控" lazy>
+        <el-tab-pane label="车辆监控" name="monitor" lazy>
           <MonitorPanel />
         </el-tab-pane>
-        <el-tab-pane label="用户/车辆统计" lazy>
+        <el-tab-pane label="用户/车辆统计" name="stats" lazy>
           <StatsPanel />
         </el-tab-pane>
-        <el-tab-pane label="进行中订单" lazy>
+        <el-tab-pane label="进行中订单" name="ongoing" lazy>
           <OngoingOrdersPanel />
         </el-tab-pane>
-        <el-tab-pane label="故障处理" lazy>
-          <FaultPanel />
+        <el-tab-pane label="故障处理" name="faults" lazy>
+          <FaultPanel @handled="onDataChanged" />
         </el-tab-pane>
       </el-tabs>
     </el-main>
