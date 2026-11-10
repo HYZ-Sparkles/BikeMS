@@ -25,7 +25,7 @@ npm run dev        # http://localhost:5173（/api 代理到后端 8000）
 ```
 
 ## 技术栈
-后端：uv 管理 Python 3.13：FastAPI + SQLModel + asyncpg + python-jose/passlib + pydantic_settings + pandas
+后端：uv 管理 Python 3.13：FastAPI + SQLModel + asyncpg + python-jose/bcrypt + pydantic_settings
 数据库：postgreSQL
 前端：Vue 3 + Vite + Element Plus + ECharts + 高德地图 JS API
 
@@ -116,17 +116,17 @@ npm run dev        # http://localhost:5173（/api 代理到后端 8000）
 | balance | DECIMAL(10,2) | 默认 0，CHECK ≥ 0；欠费走异常订单挂起，不允许负余额 |
 | credit | SMALLINT | 默认 100，CHECK 0~200 |
 | role | SMALLINT | 0 用户 / 1 管理员，CHECK |
-| created_at | TIMESTAMP | 默认当前时间 |
+| created_at | TIMESTAMP | 由应用层写入 naive UTC |
 | last_login | TIMESTAMP | 可空 |
-| pwd_changed_at | TIMESTAMP | 默认当前时间；最后一次改密时刻，签发早于它的登录态一律视为过期 |
+| pwd_changed_at | TIMESTAMP | 由应用层写入 naive UTC；最后一次改密时刻，签发早于它的登录态一律视为过期 |
 
 ### bikes(车辆)
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | bike_id | BIGSERIAL | 主键 |
 | status | SMALLINT | 0 正常 / 1 骑行中 / 2 故障 / 3 报废，CHECK，默认 0 |
-| current_x, current_y | DOUBLE PRECISION | 非空；仅关锁结算时定格写入 |
-| create_time | TIMESTAMP | 默认当前时间 |
+| current_x, current_y | DOUBLE PRECISION | 可空；仅关锁结算时定格写入 |
+| created_at | TIMESTAMP | 由应用层写入 naive UTC |
 | last_maintenance | TIMESTAMP | 可空；报修修复时更新 |
 | total_rides | INT | 默认 0 |
 
@@ -142,7 +142,7 @@ npm run dev        # http://localhost:5173（/api 代理到后端 8000）
 | end_location_x, end_location_y | DOUBLE PRECISION | 可空；关锁位置 |
 | track | JSONB | 可空；轨迹点按时间追加，最新点即骑行中车辆的实时位置 |
 | status | SMALLINT | 0 进行中 / 1 已完成 / 2 异常(待支付挂起)，CHECK，默认 0 |
-| distance | DOUBLE PRECISION | 可空；结算时写入的轨迹长度（结算产物），历史订单由 init_db 估算回填 |
+| distance | INTEGER | 可空；结算时写入的轨迹长度，单位米（结算产物），历史订单由 init_db 按起终点直线距离估算回填 |
 
 ### faults(故障报修)
 | 字段 | 类型 | 说明 |
@@ -161,7 +161,7 @@ npm run dev        # http://localhost:5173（/api 代理到后端 8000）
 |---|---|---|
 | transaction_id | BIGSERIAL | 主键 |
 | user_id | BIGINT | 外键 → users，非空，级联删除 |
-| amount | DECIMAL(10,2) | 非空；充值为正、消费为负 |
+| amount | DECIMAL(10,2) | 非空；充值为正、消费为零或负（免费窗口产生 0 元流水） |
 | type | SMALLINT | 0 充值 / 1 消费，CHECK |
 | related_id | BIGINT | 可空；消费流水关联的 order_id；外键 → orders，订单删除时置空 |
 | create_time | TIMESTAMP | 非空；由应用层写入 naive UTC |
@@ -179,12 +179,12 @@ npm run dev        # http://localhost:5173（/api 代理到后端 8000）
 | sim_mode | BOOLEAN | 全局模拟模式标志，单行表 |
 
 ### 关键设计
-- 3NF：orders 不存 duration / fee，查询时由应用层依据 start_time、end_time、track 实时计算，消除传递依赖。
+- 3NF：orders 不存 duration / fee，查询时由应用层依据 start_time、end_time 与消费流水实时计算，消除传递依赖；distance 作为结算产物落库（见 docs/adr/0005），是工程上的决策代价。
 - 类型原则：金额 DECIMAL 防浮点误差；枚举 SMALLINT 省存储；时间 TIMESTAMP；坐标 DOUBLE PRECISION。
 - 外键策略：删除用户级联删除其订单与流水；报修记录对用户 SET NULL，保留故障历史。
-- 触发器(4 个)：开锁前校验(进行中订单、余额、信用分、车辆状态)；关锁结算(计费扣款、写流水、车辆位置定格与状态复位并total_rides+1，写入distance)；报修后(车辆转故障、报修人信用分 +5)；修复后(车辆恢复正常)。
-- 存储过程：充值、附近车辆检索、开始骑行、结束骑行计费、热力图数据。
-- 视图：用户骑行统计、车辆状态汇总、每日订单统计、待处理故障车辆列表、用户交易记录。
-- 索引：bikes(status)、bikes(current_x, current_y)、orders(user_id, start_time)、orders(bike_id)、orders(start_time)、orders(user_id) WHERE status=0、orders(bike_id) WHERE status=0（唯一部分索引防并发重复开锁）、transactions(user_id, create_time)。
+- 触发器(3 个)：开锁前五项校验(无进行中订单、无未结清异常订单、信用分、余额、车辆状态)；报修后(车辆转故障、报修人信用分 +5)；处理关单后(仍处故障的车辆恢复正常并更新最后维护时间)。关锁结算由函数 end_ride 承担(计费扣款、写流水、车辆定格与状态复位、total_rides+1、写入 distance)。
+- 存储过程与函数(9 个)：充值、配置刻度读取、附近车辆检索、开始骑行、球面距离、计费、结束骑行结算、报修处理、热力图数据。
+- 视图(4 个)：车辆状态汇总、每日订单统计、用户骑行统计、待处理故障列表；用户流水与车辆使用频率直接查表，不建视图。
+- 索引：bikes(status)、bikes(current_x, current_y)、orders(user_id, start_time)、orders(bike_id, start_time)、orders(start_time)、orders(user_id) WHERE status=0、orders(bike_id) WHERE status=0（唯一部分索引防并发重复开锁）、transactions(user_id, create_time)、faults(status)。
 - 与课程报告的差异：users 去掉 phone；faults 新增 fault_type 且描述改为可选；orders.track 兼作实时位置载体；不建信用分流水表。详见 docs/adr/。
 - 参数化：触发器与存储过程中的时间常量统一经 get_config(key) 读取，按 app_state.sim_mode 取正常/演示刻度，配置缺失回退默认值；仅时间刻度可配，单价、位移阈值、点数上限为代码字面量。
