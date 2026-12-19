@@ -570,31 +570,29 @@ onUnmounted(() => {
 }
 
 .map {
-  height: 440px;
+  display: flex;
+  flex-direction: column;
+  height: 470px;
   position: relative;
   width: 100%;
 }
 
-/* 高德地图需要真实占位高度的内部容器；底部渐变条让出空间 */
+/* 高德地图占满图例上方全部空间，水印/版权留在地图层内部不与图例重叠 */
 .map-inner {
-  height: calc(100% - 28px);
+  flex: 1;
+  min-height: 0;
   width: 100%;
 }
 
-/* 热力图例：叠在地图左下角，带随缩放实时更新的数字刻度，半透明底避免压住路网 */
+/* 热力图例：独立置于地图下方，不遮挡高德水印与路网，带随缩放更新的数字刻度 */
 .heat-legend {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  z-index: 1; /* AMap 控件层之下、地图之上 */
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-width: calc(100% - 16px);
-  padding: 7px 11px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  padding: 8px 4px 0;
+  margin-top: 4px;
+  border-top: 1px solid #ebeef5;
   font-size: 12px;
   color: #606266;
 }
