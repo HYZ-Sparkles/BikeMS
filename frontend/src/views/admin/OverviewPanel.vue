@@ -104,16 +104,145 @@ watch(dailyRange, () => {
 // ============================================================
 // 骑行热力图：高德 HeatMap 插件，起点/终点可切换 + daterange 筛选。
 // 历史订单无轨迹（ADR 0003），热力基于起终点坐标；地图中心取共享的
-// SHANGHAI_CENTER（历史数据在上海，utils/amap.js）
+// SHANGHAI_CENTER（历史数据在上海，utils/amap.js）。
+//
+// 缩放聚合（避免缩小视角时像素叠加过饱和回绕出「蓝洞」）：
+// 后端固定返回 ~100m 原始网格；前端在 zoom 较小时按层级先合并为粗网格，
+// 并按当前半径估算局部叠加峰值作为 HeatMap 的 max，保证渲染值始终 ≤ 1.0。
 // ============================================================
+const HEAT_ZOOM_TIERS = [
+  { maxZoom: 9, step: 0.03, label: '约 3 公里', radius: 18 },
+  { maxZoom: 10, step: 0.015, label: '约 1.5 公里', radius: 18 },
+  { maxZoom: 11, step: 0.01, label: '约 1 公里', radius: 20 },
+  { maxZoom: 12, step: 0.005, label: '约 500 米', radius: 20 },
+  { maxZoom: 13, step: 0.002, label: '约 200 米', radius: 22 },
+  { maxZoom: Infinity, step: 0.001, label: '约 100 米', radius: 25 },
+]
+
+// 上海纬度（31.23°N）下经纬度与米的换算常量，用于邻域叠加估算
+const SHANGHAI_LAT_RAD = (31.23 * Math.PI) / 180
+const METERS_PER_LAT_DEG = 111000
+const METERS_PER_LNG_DEG = METERS_PER_LAT_DEG * Math.cos(SHANGHAI_LAT_RAD)
+
+function getHeatTier(zoom) {
+  const z = Math.round(zoom)
+  return (
+    HEAT_ZOOM_TIERS.find((t) => z <= t.maxZoom) ??
+    HEAT_ZOOM_TIERS[HEAT_ZOOM_TIERS.length - 1]
+  )
+}
+
+// 将 ~100m 原始网格按 step 度合并为粗网格：位置取加权质心、权重求和
+function aggregateHeatPoints(items, step) {
+  if (step <= 0.001) {
+    return items.map((i) => ({ lng: i.x, lat: i.y, count: i.weight }))
+  }
+  const buckets = new Map()
+  for (const item of items) {
+    const kx = Math.floor(item.x / step)
+    const ky = Math.floor(item.y / step)
+    const key = `${kx}:${ky}`
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = { sx: 0, sy: 0, w: 0 }
+      buckets.set(key, bucket)
+    }
+    bucket.sx += item.x * item.weight
+    bucket.sy += item.y * item.weight
+    bucket.w += item.weight
+  }
+  const result = []
+  for (const b of buckets.values()) {
+    result.push({ lng: b.sx / b.w, lat: b.sy / b.w, count: b.w })
+  }
+  return result
+}
+
+// 估算当前 zoom 和 radius（px）下，热力半径内相邻点叠加后的峰值权重，
+// 作为 setDataSet 的 max（防止超过 1.0 触发高德 2.0 热力图高值回绕成蓝）
+function estimateStackedPeak(points, zoom, radiusPx, step) {
+  if (points.length === 0) return 1
+  const metersPerPx = (156543.03 * Math.cos(SHANGHAI_LAT_RAD)) / Math.pow(2, zoom)
+  const radiusM = radiusPx * metersPerPx
+  const cellIndex = new Map()
+  for (const p of points) {
+    const key = `${Math.floor(p.lng / step)}:${Math.floor(p.lat / step)}`
+    let list = cellIndex.get(key)
+    if (!list) {
+      list = []
+      cellIndex.set(key, list)
+    }
+    list.push(p)
+  }
+  const cellM = step * METERS_PER_LNG_DEG
+  const searchRange = Math.max(1, Math.ceil(radiusM / cellM))
+  // 粗网格全量检查；细网格（上万点）取权重前 200 个热点做局部叠加估算
+  const candidates =
+    points.length <= 2000
+      ? points
+      : [...points].sort((a, b) => b.count - a.count).slice(0, 200)
+
+  let peak = 0
+  for (const c of candidates) {
+    const ckx = Math.floor(c.lng / step)
+    const cky = Math.floor(c.lat / step)
+    let sum = 0
+    for (let dx = -searchRange; dx <= searchRange; dx++) {
+      for (let dy = -searchRange; dy <= searchRange; dy++) {
+        const neighbors = cellIndex.get(`${ckx + dx}:${cky + dy}`)
+        if (!neighbors) continue
+        for (const p of neighbors) {
+          const distM = Math.hypot(
+            (p.lng - c.lng) * METERS_PER_LNG_DEG,
+            (p.lat - c.lat) * METERS_PER_LAT_DEG,
+          )
+          if (distM < radiusM) {
+            sum += p.count * (1 - distM / radiusM)
+          }
+        }
+      }
+    }
+    if (sum > peak) peak = sum
+  }
+  // 留 5% 安全余量，防止核形状/浮点差异刚好越过 1.0
+  return Math.max(Math.ceil(peak * 1.05), 1)
+}
+
 const heatKind = ref('start')
 const heatRange = ref(null)
 const heatLoading = ref(false)
 const mapEl = ref(null)
 const mapError = ref(false)
-const heatPeak = ref(0) // 当前筛选范围内单格最大订单数（图例峰值标注）
+const heatPeak = ref(0) // 当前聚合粒度下单格最大订单数（图例峰值标注）
+const heatGridLabel = ref('约 1 公里') // 当前聚合粒度文案
+let rawHeatItems = [] // 后端返回的原始 ~100m 网格，缩放时前端复用免重查
+let lastTierKey = null // 上一次渲染时的聚合步长（仅跨档时才调用 setOptions 改半径）
 let amapInstance = null // AMap.Map 实例
 let heatLayer = null // AMap.HeatMap 热力图层
+
+function renderHeatmap() {
+  if (!amapInstance || !heatLayer) return
+  const zoom = amapInstance.getZoom()
+  const tier = getHeatTier(zoom)
+  heatGridLabel.value = tier.label
+
+  const aggregated = aggregateHeatPoints(rawHeatItems, tier.step)
+  let cellPeak = 0
+  for (const p of aggregated) {
+    if (p.count > cellPeak) cellPeak = p.count
+  }
+  heatPeak.value = cellPeak
+
+  const safeMax = estimateStackedPeak(aggregated, zoom, tier.radius, tier.step)
+  if (lastTierKey !== tier.step) {
+    heatLayer.setOptions({ radius: tier.radius })
+    lastTierKey = tier.step
+  }
+  heatLayer.setDataSet({
+    data: aggregated,
+    max: safeMax,
+  })
+}
 
 async function fetchHeatmap() {
   heatLoading.value = true
@@ -124,14 +253,8 @@ async function fetchHeatmap() {
       start_date: start,
       end_date: end,
     })
-    const items = data.items ?? []
-    // 权重最大值作为热力标定上限；全空时给 1 避免 0 上限
-    const max = Math.max(...items.map((i) => i.weight), 1)
-    heatPeak.value = max
-    heatLayer?.setDataSet({
-      data: items.map((i) => ({ lng: i.x, lat: i.y, count: i.weight })),
-      max,
-    })
+    rawHeatItems = data.items ?? []
+    renderHeatmap()
   } finally {
     heatLoading.value = false
   }
@@ -146,17 +269,21 @@ async function initMap() {
       zooms: [9, 18],
       mapStyle: 'amap://styles/whitesmoke',
     })
-    // 半径 25px：约百米格点在 zoom 11 下的合理扩散；透明度 0~0.8 留出底图可读性
+    // 低值端半透明蓝避免 1~2 单噪点铺满底图；高值端显式封顶 1.0: 'red'
     heatLayer = new AMap.HeatMap(amapInstance, {
-      radius: 25,
-      opacity: [0, 0.8],
+      radius: getHeatTier(11).radius,
+      opacity: [0, 0.85],
       gradient: {
-        0.3: 'blue',
-        0.5: 'green',
-        0.7: 'yellow',
-        0.9: 'red',
+        0.15: 'rgba(0, 0, 255, 0.2)',
+        0.35: 'blue',
+        0.55: 'green',
+        0.75: 'yellow',
+        0.95: 'red',
+        1.0: 'red',
       },
     })
+    lastTierKey = getHeatTier(11).step
+    amapInstance.on('zoomend', renderHeatmap)
   } catch {
     // Key 缺失 / 地图脚本失败：给出占位提示，不阻塞其余统计
     mapError.value = true
@@ -305,7 +432,11 @@ onUnmounted(() => {
           <span class="legend-min">少</span>
           <span class="legend-bar"></span>
           <span class="legend-max">多</span>
-          <span class="legend-note">颜色 = 约 100 米网格内订单数（当前范围峰值 {{ heatPeak }} 单/格）</span>
+          <span class="legend-note">
+            按{{ heatGridLabel }}网格聚合（当前范围{{
+              heatPeak > 0 ? `单格峰值 ${heatPeak} 单` : '暂无订单'
+            }}，缩放自动切换粒度）
+          </span>
         </div>
       </div>
       <el-empty v-if="mapError" description="地图加载失败，请检查高德 Key 配置" />
@@ -415,17 +546,19 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-/* 渐变带与 heatLayer 的 gradient 停靠点一致（0.3/0.5/0.7/0.9 → 30/50/70/90%） */
+/* 渐变带与 heatLayer 的 gradient 停靠点一致 */
 .legend-bar {
   width: 90px;
   height: 10px;
   border-radius: 5px;
   background: linear-gradient(
     to right,
-    blue 30%,
-    green 50%,
-    yellow 70%,
-    red 90%
+    rgba(0, 0, 255, 0.2) 15%,
+    blue 35%,
+    green 55%,
+    yellow 75%,
+    red 95%,
+    red 100%
   );
 }
 
