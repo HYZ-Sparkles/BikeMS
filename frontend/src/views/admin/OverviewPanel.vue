@@ -208,13 +208,15 @@ function estimateStackedPeak(points, zoom, radiusPx, step) {
   return Math.max(Math.ceil(peak * 1.05), 1)
 }
 
-// 色带停靠点单一数据源：高德 HeatMap gradient、CSS 渐变条与图例数字刻度共用
+// 色带停靠点单一数据源：高德 HeatMap gradient、CSS 渐变条与图例数字刻度共用。
+// 采用近似开方（t²）的非线性停靠点压缩长尾分布，避免保持线性count叠加时 99% 区域全落入淡蓝；
+// 数据权重本身仍保持真实订单数累加，无 Σ√a 失真。
 const HEAT_GRADIENT_STOPS = [
-  { stop: 0.15, color: 'rgba(0, 0, 255, 0.2)' },
-  { stop: 0.35, color: 'blue', tick: true },
-  { stop: 0.55, color: 'green', tick: true },
-  { stop: 0.75, color: 'yellow', tick: true },
-  { stop: 0.95, color: 'red', tick: true },
+  { stop: 0.03, color: 'rgba(0, 0, 255, 0.15)' },
+  { stop: 0.1, color: 'blue', tick: true },
+  { stop: 0.25, color: 'green', tick: true },
+  { stop: 0.49, color: 'yellow', tick: true },
+  { stop: 0.72, color: 'red', tick: true },
   { stop: 1.0, color: 'red' },
 ]
 
@@ -465,7 +467,7 @@ onUnmounted(() => {
             <span class="legend-note">
               {{
                 heatPeak > 0
-                  ? `半径内叠加单量 · 单格峰值 ${heatPeak} 单（缩放重算色阶）`
+                  ? `半径内叠加单量 · 单格峰值 ${heatPeak} 单（缩放重算，开方色阶）`
                   : '当前范围暂无订单'
               }}
             </span>
@@ -480,7 +482,7 @@ onUnmounted(() => {
                   class="legend-tick"
                   :class="{
                     'legend-tick--start': t.stop === 0,
-                    'legend-tick--end': t.stop >= 0.9,
+                    'legend-tick--end': t.stop >= 0.95,
                   }"
                   :style="{ left: `${t.stop * 100}%` }"
                 >
@@ -621,7 +623,7 @@ onUnmounted(() => {
 }
 
 .legend-bar-wrap {
-  width: 220px;
+  width: 280px;
 }
 
 /* 渐变带背景由 heatGradientCss 注入，与高德图层停靠点同源 */
