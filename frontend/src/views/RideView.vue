@@ -58,7 +58,7 @@ function locate() {
 function syncMeMarker(pos) {
   if (!map) return
   if (!meMarker) {
-    meMarker = new AMap.Marker({ position: pos, title: '当前位置', anchor: 'center' })
+    meMarker = new AMap.Marker({ position: pos, title: '当前位置', anchor: 'bottom-center' })
     map.add(meMarker)
   } else {
     meMarker.setPosition(pos)
