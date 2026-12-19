@@ -18,9 +18,29 @@ import { loadAMap, SHANGHAI_CENTER } from '../../utils/amap'
 const RIDING_POLL_MS = 4000 // 骑行轮询节奏（用户端默认 5 秒/点上报，4 秒拉尾点跟得上）
 const FULL_REFRESH_MS = 60000 // 全量兜底刷新节奏
 
-// 四态展示色（与 Element 语义色一致；utils/format.js 只管文案与 tag 配色，
-// 地图色值是本组件的展示口径，此处定义）
-const STATUS_COLORS = { 0: '#67c23a', 1: '#409eff', 2: '#e6a23c', 3: '#909399' }
+// 四态展示色（对齐 global.css 的 Cowboy 低饱和语义色：森林绿 / 沉稳蓝 / 告警红 / 中性灰）
+const STATUS_COLORS = { 0: '#3e7c4f', 1: '#2f6fdb', 2: '#d24536', 3: '#8c929c' }
+const STATUS_RGB = {
+  0: '62, 124, 79',
+  1: '47, 111, 219',
+  2: '210, 69, 54',
+  3: '140, 146, 156',
+}
+const CLUSTER_GRID_SIZE = 96 // 加大聚合网格，避免低缩放下圆盘铺满遮挡底图与地名
+
+function formatClusterCount(count) {
+  if (count < 1000) return String(count)
+  if (count < 10000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return `${Math.round(count / 1000)}k`
+}
+
+function buildClusterTitle(total, counts) {
+  const parts = Object.entries(counts)
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([s, c]) => `${BIKE_STATUS_META[Number(s)]?.label ?? '未知'} ${c.toLocaleString()}`)
+  const detail = parts.length > 0 ? `（${parts.join(' · ')}）` : ''
+  return `该区域 ${total.toLocaleString()} 辆${detail}`
+}
 
 // ============================================================
 // 数据与状态筛选：报废默认不选，其余三态默认可见
@@ -69,20 +89,20 @@ function applyData() {
   cluster.setData(toClusterData(visible))
 }
 
-// 非聚合单点：四态色圆点（16px 含边框，offset 居中），悬停原生 title 标识车辆
+// 非聚合单点：四态色圆点（14px 含白边，offset 居中），悬停原生 title 标识车辆
 function renderBikeMarker(context) {
   const point = Array.isArray(context.data) ? context.data[0] : context.data
-  const color = STATUS_COLORS[point.status] ?? '#909399'
+  const color = STATUS_COLORS[point.status] ?? '#8c929c'
   const label = BIKE_STATUS_META[point.status]?.label ?? '未知'
   context.marker.setContent(
-    `<div title="#${point.bike_id} ${label}" style="width:12px;height:12px;border-radius:50%;`
-    + `background:${color};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);"></div>`,
+    `<div title="#${point.bike_id} ${label}" style="width:10px;height:10px;border-radius:50%;`
+    + `background:${color};border:2px solid #fff;box-shadow:0 1px 4px rgba(29,29,29,.28);"></div>`,
   )
-  context.marker.setOffset(new AMap.Pixel(-8, -8))
+  context.marker.setOffset(new AMap.Pixel(-7, -7))
 }
 
-// 聚合圆：簇内占比最高的状态定主色（聚合内分色简化为「主色」，展开后四色可辨），
-// 数量越多圆越大；clusterData 缺失时兜底中蓝色，仅退化为无主色不影响交互
+// 聚合圆：簇内占比最高的状态定主色，按对数拉开尺寸（26px ~ 48px）并随密度调节透明度
+// 与柔和外光环，既保留分布层级又让底图路网与地名透出；悬停可看精确总数与状态构成
 function renderClusterMarker(context) {
   const counts = {}
   for (const p of context.clusterData ?? []) counts[p.status] = (counts[p.status] ?? 0) + 1
@@ -94,13 +114,21 @@ function renderClusterMarker(context) {
       dominant = Number(s)
     }
   }
-  const color = dominant == null ? '#409eff' : STATUS_COLORS[dominant]
-  const size = Math.round(Math.min(28 + Math.log2(Math.max(context.count, 2)) * 6, 56))
+  const count = context.count
+  const rgb = dominant == null ? STATUS_RGB[1] : STATUS_RGB[dominant]
+  const size = Math.round(Math.min(24 + Math.log10(Math.max(count, 1)) * 6, 48))
+  const alpha = count >= 2000 ? 0.92 : count >= 500 ? 0.86 : count >= 50 ? 0.8 : 0.72
+  const ring = count >= 1000 ? 5 : count >= 100 ? 4 : 3
+  const fontSize = count >= 100 ? 12 : 11
+  const text = formatClusterCount(count)
+  const title = buildClusterTitle(count, counts)
   context.marker.setContent(
-    `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};`
-    + `border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 4px rgba(0,0,0,.35);`
+    `<div title="${title}" style="box-sizing:border-box;width:${size}px;height:${size}px;border-radius:50%;`
+    + `background:rgba(${rgb},${alpha});border:1.5px solid rgba(255,255,255,.92);`
+    + `box-shadow:0 0 0 ${ring}px rgba(${rgb},.14),0 2px 6px rgba(29,29,29,.16);`
     + `display:flex;align-items:center;justify-content:center;color:#fff;`
-    + `font-size:12px;font-weight:600;">${context.count}</div>`,
+    + `font-size:${fontSize}px;font-weight:600;line-height:1;`
+    + `font-variant-numeric:tabular-nums;letter-spacing:-0.02em;">${text}</div>`,
   )
   context.marker.setOffset(new AMap.Pixel(-size / 2, -size / 2))
 }
@@ -121,7 +149,7 @@ async function initMap() {
     return
   }
   cluster = new AMap.MarkerCluster(map, [], {
-    gridSize: 60,
+    gridSize: CLUSTER_GRID_SIZE,
     renderMarker: renderBikeMarker,
     renderClusterMarker: renderClusterMarker,
   })
@@ -265,23 +293,49 @@ onBeforeUnmount(() => {
   column-gap: 8px;
   display: flex;
   flex-wrap: wrap;
+  row-gap: 8px;
+}
+.status-filter :deep(.el-checkbox) {
+  background: #fff;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 9999px;
+  font-variant-numeric: tabular-nums;
+  height: 30px;
+  margin-right: 0;
+  padding: 0 12px 0 10px;
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease;
+}
+.status-filter :deep(.el-checkbox.is-checked) {
+  border-color: rgba(29, 29, 29, 0.28);
+}
+.status-filter :deep(.el-checkbox__label) {
+  font-size: 13px;
+  padding-left: 6px;
 }
 /* 四态色点（图例），与地图单点渲染同色 */
 .dot {
   border-radius: 50%;
   display: inline-block;
-  height: 10px;
-  margin-right: 4px;
+  height: 8px;
+  margin-right: 5px;
   vertical-align: middle;
-  width: 10px;
+  width: 8px;
 }
 .hint {
   color: var(--el-text-color-secondary);
-  font-size: 13px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .map {
+  background: #fff;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(29, 29, 29, 0.04);
   height: calc(100vh - 240px);
   min-height: 460px;
+  overflow: hidden;
   position: relative;
   width: 100%;
 }
