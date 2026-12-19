@@ -208,17 +208,53 @@ function estimateStackedPeak(points, zoom, radiusPx, step) {
   return Math.max(Math.ceil(peak * 1.05), 1)
 }
 
+// 色带停靠点单一数据源：高德 HeatMap gradient、CSS 渐变条与图例数字刻度共用
+const HEAT_GRADIENT_STOPS = [
+  { stop: 0.15, color: 'rgba(0, 0, 255, 0.2)' },
+  { stop: 0.35, color: 'blue', tick: true },
+  { stop: 0.55, color: 'green', tick: true },
+  { stop: 0.75, color: 'yellow', tick: true },
+  { stop: 0.95, color: 'red', tick: true },
+  { stop: 1.0, color: 'red' },
+]
+
+const heatGradientMap = Object.fromEntries(
+  HEAT_GRADIENT_STOPS.map(({ stop, color }) => [stop, color]),
+)
+const heatGradientCss = `linear-gradient(to right, ${HEAT_GRADIENT_STOPS.map(
+  ({ stop, color }) => `${color} ${stop * 100}%`,
+).join(', ')})`
+
+function formatHeatTick(val) {
+  if (val >= 10000) return `${(val / 10000).toFixed(1)}万`
+  if (val >= 1000) return `${(val / 1000).toFixed(1)}k`
+  return String(Math.round(val))
+}
+
 const heatKind = ref('start')
 const heatRange = ref(null)
 const heatLoading = ref(false)
 const mapEl = ref(null)
 const mapError = ref(false)
 const heatPeak = ref(0) // 当前聚合粒度下单格最大订单数（图例峰值标注）
+const heatSafeMax = ref(0) // 当前半径内叠加标定上限（图例色阶刻度反算基数）
 const heatGridLabel = ref('约 1 公里') // 当前聚合粒度文案
 let rawHeatItems = [] // 后端返回的原始 ~100m 网格，缩放时前端复用免重查
 let lastTierKey = null // 上一次渲染时的聚合步长（仅跨档时才调用 setOptions 改半径）
 let amapInstance = null // AMap.Map 实例
 let heatLayer = null // AMap.HeatMap 热力图层
+
+// 图例动态刻度：随缩放与筛选实时反映各色停靠点大约对应的半径内叠加单量
+const heatTicks = computed(() => {
+  if (heatPeak.value <= 0 || heatSafeMax.value <= 0) return []
+  return [
+    { stop: 0, text: '0' },
+    ...HEAT_GRADIENT_STOPS.filter((s) => s.tick).map(({ stop }) => ({
+      stop,
+      text: formatHeatTick(stop * heatSafeMax.value),
+    })),
+  ]
+})
 
 function renderHeatmap() {
   if (!amapInstance || !heatLayer) return
@@ -234,6 +270,7 @@ function renderHeatmap() {
   heatPeak.value = cellPeak
 
   const safeMax = estimateStackedPeak(aggregated, zoom, tier.radius, tier.step)
+  heatSafeMax.value = cellPeak > 0 ? safeMax : 0
   if (lastTierKey !== tier.step) {
     heatLayer.setOptions({ radius: tier.radius })
     lastTierKey = tier.step
@@ -273,14 +310,7 @@ async function initMap() {
     heatLayer = new AMap.HeatMap(amapInstance, {
       radius: getHeatTier(11).radius,
       opacity: [0, 0.85],
-      gradient: {
-        0.15: 'rgba(0, 0, 255, 0.2)',
-        0.35: 'blue',
-        0.55: 'green',
-        0.75: 'yellow',
-        0.95: 'red',
-        1.0: 'red',
-      },
+      gradient: heatGradientMap,
     })
     lastTierKey = getHeatTier(11).step
     amapInstance.on('zoomend', renderHeatmap)
@@ -426,17 +456,40 @@ onUnmounted(() => {
       </template>
       <div v-show="!mapError" v-loading="heatLoading" class="map">
         <div ref="mapEl" class="map-inner" />
-        <!-- 图例：渐变带与热力图层 gradient 配置同一组颜色停靠点 -->
+        <!-- 图例：渐变带与动态刻度均由 HEAT_GRADIENT_STOPS 生成，实时反映当前缩放色阶 -->
         <div class="heat-legend">
-          <span class="legend-title">订单{{ heatKind === 'start' ? '起点' : '终点' }}密度</span>
-          <span class="legend-min">少</span>
-          <span class="legend-bar"></span>
-          <span class="legend-max">多</span>
-          <span class="legend-note">
-            按{{ heatGridLabel }}网格聚合（当前范围{{
-              heatPeak > 0 ? `单格峰值 ${heatPeak} 单` : '暂无订单'
-            }}，缩放自动切换粒度）
-          </span>
+          <div class="legend-header">
+            <span class="legend-title">
+              订单{{ heatKind === 'start' ? '起点' : '终点' }}密度 · {{ heatGridLabel }}网格
+            </span>
+            <span class="legend-note">
+              {{
+                heatPeak > 0
+                  ? `半径内叠加单量 · 单格峰值 ${heatPeak} 单（缩放重算色阶）`
+                  : '当前范围暂无订单'
+              }}
+            </span>
+          </div>
+          <div v-if="heatTicks.length" class="legend-scale">
+            <div class="legend-bar-wrap">
+              <div class="legend-bar" :style="{ background: heatGradientCss }"></div>
+              <div class="legend-ticks">
+                <span
+                  v-for="t in heatTicks"
+                  :key="t.stop"
+                  class="legend-tick"
+                  :class="{
+                    'legend-tick--start': t.stop === 0,
+                    'legend-tick--end': t.stop >= 0.9,
+                  }"
+                  :style="{ left: `${t.stop * 100}%` }"
+                >
+                  {{ t.text }}
+                </span>
+              </div>
+            </div>
+            <span class="legend-unit">单</span>
+          </div>
         </div>
       </div>
       <el-empty v-if="mapError" description="地图加载失败，请检查高德 Key 配置" />
@@ -526,43 +579,86 @@ onUnmounted(() => {
   width: 100%;
 }
 
-/* 热力图例：叠在地图左下角，半透明底避免压住路网 */
+/* 热力图例：叠在地图左下角，带随缩放实时更新的数字刻度，半透明底避免压住路网 */
 .heat-legend {
   position: absolute;
   bottom: 8px;
   left: 8px;
   z-index: 1; /* AMap 控件层之下、地图之上 */
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.85);
+  flex-direction: column;
+  gap: 5px;
+  max-width: calc(100% - 16px);
+  padding: 7px 11px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   font-size: 12px;
   color: #606266;
 }
 
-.legend-title {
-  font-weight: 600;
+.legend-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
 }
 
-/* 渐变带与 heatLayer 的 gradient 停靠点一致 */
-.legend-bar {
-  width: 90px;
-  height: 10px;
-  border-radius: 5px;
-  background: linear-gradient(
-    to right,
-    rgba(0, 0, 255, 0.2) 15%,
-    blue 35%,
-    green 55%,
-    yellow 75%,
-    red 95%,
-    red 100%
-  );
+.legend-title {
+  font-weight: 600;
+  color: #303133;
 }
 
 .legend-note {
+  font-size: 11px;
+  color: #909399;
+}
+
+.legend-scale {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.legend-bar-wrap {
+  width: 220px;
+}
+
+/* 渐变带背景由 heatGradientCss 注入，与高德图层停靠点同源 */
+.legend-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.legend-ticks {
+  position: relative;
+  height: 14px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.legend-tick {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 10px;
+  line-height: 14px;
+  color: #606266;
+  white-space: nowrap;
+}
+
+.legend-tick--start {
+  transform: translateX(0);
+}
+
+.legend-tick--end {
+  transform: translateX(-100%);
+}
+
+.legend-unit {
+  font-size: 10px;
+  line-height: 10px;
   color: #909399;
 }
 </style>
