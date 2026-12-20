@@ -142,8 +142,8 @@
   }
 
   show heading.where(level: 2): it => {
-    v(0.7em, weak: true)
-    block(breakable: false, spacing: 0.55em)[
+    v(1.0em, weak: true)
+    block(breakable: false, spacing: 0.8em)[
       #set text(font: ("Times New Roman", "SimHei"), size: 13pt, weight: "bold", fill: black)
       #set par(first-line-indent: 0pt)
       #if it.numbering != none {
@@ -155,8 +155,8 @@
   }
 
   show heading.where(level: 3): it => {
-    v(0.45em, weak: true)
-    block(breakable: false, spacing: 0.45em)[
+    v(1.0em, weak: true)
+    block(breakable: false, spacing: 0.8em)[
       #set text(font: ("Times New Roman", "SimHei"), size: 11.5pt, weight: "bold", fill: slate)
       #set par(first-line-indent: 0pt)
       #if it.numbering != none {
