@@ -75,7 +75,7 @@
   caption: [核心查询索引启用前后的最小执行耗时与加速比对比（Q5′ 为尚未并入主干的区间改写候选）],
 ) <fig-perf>
 
-实测表明：用户与车辆历史分页分别经 `idx_orders_user_start`、`idx_orders_bike_start` 索引扫描仅耗时 0.051 ms 与 0.046 ms（提速 65.4 倍与 115.8 倍）；开锁防重校验 `Q4` 借助仅收录进行中订单的部分唯一索引仅耗时 0.012 ms（提速 343.1 倍）；增量轮询 `Q6` 仅 0.026 ms。附近检索 `Q5` 的 `abs()` 包围盒谓词不可走索引，禁用与否均为顺序扫描（6～7 ms）；等价的区间改写候选 `Q5′` 可命中 `idx_bikes_current_xy` 位图扫描降至 1.539 ms，但尚未并入主干（见 7.4 与 8.2 节）。全量 7.9 万辆车监控 `Q7` 为 46.738 ms（逐车探测部分唯一索引，订单堆表零读取；计入客户端取回全部结果的端到端耗时约 60 ms），7 日热力网格 `Q8` 为 76.832 ms，`v_user_ride_stats` 全量聚合 `Q9` 为 58.172 ms，三者与是否禁用索引无关。各查询的服务端执行时间均满足表 3-3 的性能目标。
+实测表明：用户与车辆历史分页分别经 `idx_orders_user_start`、`idx_orders_bike_start` 扫描，仅耗时 0.051 ms 与 0.046 ms（提速 65.4 与 115.8 倍）；`Q4` 借助部分唯一索引仅 0.012 ms（提速 343.1 倍）；`Q6` 仅 0.026 ms。`Q5` 的 `abs()` 谓词不可走索引，恒为顺序扫描（6～7 ms）；等价候选 `Q5′` 命中 `idx_bikes_current_xy` 降至 1.539 ms，尚未并入主干（见 7.4 与 8.2 节）。全量监控 `Q7` 为 46.738 ms（订单堆表零读取，端到端约 60 ms），热力网格 `Q8` 为 76.832 ms，统计聚合 `Q9` 为 58.172 ms，均满足表 3-3 目标。
 
 == 系统问题发现、改进与完善
 
@@ -104,7 +104,7 @@
 
 == 系统局限性与后续演进规划
 
-客观评估现状，后续可沿三方向演进：（1）百万级车辆规模下将经纬度升级为 PostGIS `GEOGRAPHY(Point, 4326)` 并建 GiST 空间索引#cref(6)，同步落地 `nearby_bikes` 与 `heatmap_data` 的区间改写；（2）按 `start_time` 对 `orders` 与 `transactions` 实施按月声明式范围分区并归档历史冷数据；（3）上线前将模拟模式收敛为仅管理员或开发环境可用，接入第三方真实支付网关与完整信用分奖惩规则引擎。
+客观评估现状，后续可沿三方向演进：（1）百万级车辆规模下将经纬度升级为 PostGIS `GEOGRAPHY(Point, 4326)` 并建 GiST 空间索引#cref(7)，同步落地 `nearby_bikes` 与 `heatmap_data` 的区间改写；（2）按 `start_time` 对 `orders` 与 `transactions` 实施按月声明式范围分区并归档历史冷数据；（3）上线前将模拟模式收敛为仅管理员或开发环境可用，接入第三方真实支付网关与完整信用分奖惩规则引擎。
 
 #heading(numbering: none, outlined: true)[参考文献] <sec-refs>
 
@@ -119,12 +119,14 @@
 
 [4] 全国信息技术标准化技术委员会. 计算机软件文档编制规范: GB/T 8567—2006[S]. 北京: 中国标准出版社, 2006.
 
-[5] PostgreSQL Global Development Group. PostgreSQL 17 Documentation[EB/OL]. [2026-12-10]. https://www.postgresql.org/docs/17/.
+[5] ChiaroShiro. 同济大学-数据库课程设计-共享单车系统 (TJU-DBD2025-bike-sharing)[EB/OL]. GitHub, [2026-12-10]. https://github.com/ChiaroShiro/TJU-DBD2025-bike-sharing.
 
-[6] OBE R, HSU L. PostGIS in action[M]. 3rd ed. Shelter Island: Manning Publications, 2021.
+[6] PostgreSQL Global Development Group. PostgreSQL 17 Documentation[EB/OL]. [2026-12-10]. https://www.postgresql.org/docs/17/.
 
-[7] RAMALHO L. Fluent Python: clear, concise, and effective programming[M]. 2nd ed. Sebastopol: O'Reilly Media, 2021.
+[7] OBE R, HSU L. PostGIS in action[M]. 3rd ed. Shelter Island: Manning Publications, 2021.
 
-[8] RAMIREZ S. FastAPI documentation[EB/OL]. [2026-12-10]. https://fastapi.tiangolo.com/.
+[8] RAMALHO L. Fluent Python: clear, concise, and effective programming[M]. 2nd ed. Sebastopol: O'Reilly Media, 2021.
 
-[9] 王珊, 萨师煊. 数据库系统概论[M]. 5 版. 北京: 高等教育出版社, 2014.
+[9] RAMIREZ S. FastAPI documentation[EB/OL]. [2026-12-10]. https://fastapi.tiangolo.com/.
+
+[10] 王珊, 萨师煊. 数据库系统概论[M]. 5 版. 北京: 高等教育出版社, 2014.

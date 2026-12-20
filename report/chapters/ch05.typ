@@ -6,7 +6,7 @@
 
 === DBMS 选型与物理类型设计
 
-本系统选用 PostgreSQL 17.12#cref(5)，其原生支持部分唯一索引、`LATERAL` 横向连接、PL/pgSQL 触发器/过程及高并发 MVCC，并可平滑扩展 PostGIS#cref(6)。物理类型遵循四项准则：代理主键用 `BIGSERIAL`；金额用 `DECIMAL(10, 2)` 防浮点误差；小值域枚举用 `SMALLINT`；坐标用 `DOUBLE PRECISION`，业务时间统一用无时区 `TIMESTAMP`（naive UTC）。汇总如表 5-1 所示。
+本系统选用 PostgreSQL 17.12#cref(6)，其原生支持部分唯一索引、`LATERAL` 横向连接、PL/pgSQL 触发器/过程及高并发 MVCC，并可平滑扩展 PostGIS#cref(7)。物理类型遵循四项准则：代理主键用 `BIGSERIAL`；金额用 `DECIMAL(10, 2)` 防浮点误差；小值域枚举用 `SMALLINT`；坐标用 `DOUBLE PRECISION`，业务时间统一用无时区 `TIMESTAMP`（naive UTC）。汇总如表 5-1 所示。
 
 #figure(
   three-line-table(
