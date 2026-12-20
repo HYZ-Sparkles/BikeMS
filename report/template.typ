@@ -1,8 +1,8 @@
 // 同济大学理工类课程设计报告 Typst 排版模板
 // 遵循 GB/T 8567—2006、GB/T 7714—2015 与同济大学本科课程设计排版规范
 
-#let navy = rgb("#1B365D")
-#let slate = rgb("#334155")
+#let navy = rgb("#000000")
+#let slate = rgb("#000000")
 #let light-bg = rgb("#F8FAFC")
 #let border-gray = rgb("#CBD5E1")
 
@@ -210,7 +210,7 @@
       #v(0.35cm)
       #text(font: "SimHei", size: 16pt, fill: slate, tracking: 2pt)[#college]
       #v(0.5cm)
-      #line(length: 55%, stroke: 1.5pt + navy)
+      #line(length: 100%, stroke: 1.5pt + navy)
       #v(0.45cm)
       #text(font: "SimHei", size: 18pt, weight: "bold", fill: black, tracking: 2pt)[#course]
       #v(1.0cm)
@@ -239,7 +239,6 @@
         )
       ]
       #v(1fr)
-      #text(font: "SimSun", size: 10.5pt, fill: slate)[上海 · 嘉定]
       #v(0.6cm)
     ]
   ]
