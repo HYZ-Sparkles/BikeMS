@@ -53,21 +53,21 @@
 
 #figure(
   three-line-table(
-    columns: (20%, 15%, 13%, 13%, 10%, 29%),
+    columns: (20%, 16%, 13%, 13%, 10%, 28%),
     align: (left + horizon, right + horizon, right + horizon, right + horizon, right + horizon, left + horizon),
     header: ([查询场景], [规模 / 返回], [无索引], [有索引], [加速比], [有索引时执行计划]),
     ([Q1 用户历史分页], [10.2 万 / 20 行], [3.337 ms], [0.051 ms], [65.4×], [Index Scan (idx_orders_user_start)]),
     ([Q2 车辆历史分页], [10.2 万 / 11 行], [5.329 ms], [0.046 ms], [115.8×], [Index Scan (idx_orders_bike_start)]),
     ([Q3 单日订单统计], [10.2 万 / 1 行], [4.660 ms], [0.397 ms], [11.7×], [Index Only Scan (idx_orders_start_time)]),
     ([Q4 开锁防重校验], [10.2 万 / 0 行], [4.117 ms], [0.012 ms], [343.1×], [Index Scan（进行中订单部分唯一索引）]),
-    ([Q5 附近检索], [7.9 万 / 50 行], [6.057 ms], [7.222 ms], [—], [Seq Scan（abs() 谓词不可走索引）]),
+    ([Q5 附近检索], [7.9 万 / 50 行], [6.057 ms], [7.222 ms], [—], [Seq Scan（abs() 无索引）]),
     ([Q5′ 附近检索改写候选], [7.9 万 / 50 行], [5.055 ms], [1.539 ms], [3.3×], [Bitmap Index Scan (idx_bikes_current_xy)]),
     ([Q6 骑行监控轮询], [7.9 万 / 0 行], [2.834 ms], [0.026 ms], [109.0×], [Index Scan (idx_bikes_status)]),
     ([Q7 全量车辆监控], [7.9 万 / 全量], [47.787 ms], [46.738 ms], [1.0×], [逐车探测部分唯一索引，订单堆表零读取]),
     ([Q8 7 日热力网格], [10.2 万 / 14,233 格], [75.512 ms], [76.832 ms], [—], [Function Scan，内部 Seq Scan + HashAggregate]),
     ([Q9 用户骑行统计聚合], [1.69 万 / 全量], [67.210 ms], [58.172 ms], [—], [Seq Scan + HashAggregate（全量聚合）]),
   ),
-  caption: [核心查询性能测试与执行计划对比表（`scripts/bench_perf.py` 实测，PostgreSQL 17.12，9 轮取最小值）],
+  caption: [核心查询性能测试与执行计划对比表（PostgreSQL 17.12，9 轮取最小值）],
 ) <tab-perf>
 
 #figure(
@@ -75,11 +75,11 @@
   caption: [核心查询索引启用前后的最小执行耗时与加速比对比（Q5′ 为尚未并入主干的区间改写候选）],
 ) <fig-perf>
 
-实测表明：用户与车辆历史分页分别经 `idx_orders_user_start`、`idx_orders_bike_start` 扫描，仅耗时 0.051 ms 与 0.046 ms（提速 65.4 与 115.8 倍）；`Q4` 借助部分唯一索引仅 0.012 ms（提速 343.1 倍）；`Q6` 仅 0.026 ms。`Q5` 的 `abs()` 谓词不可走索引，恒为顺序扫描（6～7 ms）；等价候选 `Q5′` 命中 `idx_bikes_current_xy` 降至 1.539 ms，尚未并入主干（见 7.4 与 8.2 节）。全量监控 `Q7` 为 46.738 ms（订单堆表零读取，端到端约 60 ms），热力网格 `Q8` 为 76.832 ms，统计聚合 `Q9` 为 58.172 ms，均满足表 3-3 目标。
+实测表明，两类历史分页（`Q1`、`Q2`）命中 `idx_orders_user_start` 与 `idx_orders_bike_start`，仅耗时 0.051 ms 与 0.046 ms（提速 65.4 与 115.8 倍）；`Q4` 借助部分唯一索引仅 0.012 ms（提速 343.1 倍）；`Q6` 仅 0.026 ms。`Q5` 的 `abs()` 谓词不可走索引，恒为顺序扫描（6～7 ms）；等价候选 `Q5′` 命中 `idx_bikes_current_xy` 降至 1.539 ms，尚未并入主干（见 7.4 与 8.2 节）。全量监控 `Q7` 为 46.738 ms（订单堆表零读取，端到端约 60 ms），热力网格 `Q8` 为 76.832 ms，统计聚合 `Q9` 为 58.172 ms，均满足表 3-3 目标。
 
 == 系统问题发现、改进与完善
 
-结合双轴代码评审与执行计划剖析，完成三项关键改进：（1）轨迹上限并发竞态（评审发现）。并发上报可越过 2,000 点上限，且上报与自动锁车、手动关锁并发时，轨迹 `UPDATE` 未命中会被一律误报为 409；修复为在同一条 `UPDATE` 中复检 `jsonb_array_length(track) < 上限`，未命中时回查订单状态以区分「上限已满」与「订单已结束」，前端仅在服务端 `appended` 为真时延伸本地轨迹线，前后端三处同步修复。同轮评审发现 `nearby_bikes` 东西向包围盒按圆心纬度 `cos` 收缩，会把圆心极侧边缘的近车误剔出包络集，改为按赤道每度 111,320 m 放粗，以包络集略增换取不漏召回。（2）导入期触发器禁用的权限降级。`bikemanager` 非超级用户，`SET session_replication_role = replica` 不可用，`initdb` 落地为按名 `ALTER TABLE orders DISABLE TRIGGER`（表属主即可执行），并保留 REPLICA → ALTER → 告警继续三级降级。（3）执行计划诊断（尚未落地）。`nearby_bikes` 的 `abs(current_x - p_x) * 111320 <= r` 属非可搜索（Non-sargable）谓词，`idx_bikes_current_xy` 无法启用，7.9 万车辆规模下恒为顺序扫描；等价 `BETWEEN` 区间改写经基准验证可命中该索引的位图扫描（表 7-2 中 Q5 与 Q5′ 对照）。`heatmap_data` 的 `start_time::date` 日期过滤同理不可走索引。两项区间改写列入 8.2 节后续演进。
+结合双轴代码评审与执行计划剖析，完成三项关键改进：（1）轨迹上限并发竞态（评审发现）。并发上报可越过 2,000 点上限，且上报与自动锁车、手动关锁并发时，轨迹 `UPDATE` 未命中会被一律误报为 409；修复为在同一条 `UPDATE` 中复检 `jsonb_array_length(track)` < 2,000，未命中时回查订单状态以区分「上限已满」与「订单已结束」，前端仅在服务端 `appended` 为真时延伸本地轨迹线，前后端三处同步修复。同轮评审发现 `nearby_bikes` 东西向包围盒按圆心纬度 `cos` 收缩，会把圆心极侧边缘的近车误剔出包络集，改为按赤道每度 111,320 m 放粗，以包络集略增换取不漏召回。（2）导入期触发器禁用的权限降级。`bikemanager` 非超级用户，`SET session_replication_role = replica` 不可用，`initdb` 落地为按名 `ALTER TABLE orders DISABLE TRIGGER`（表属主即可执行），并保留 REPLICA → ALTER → 告警继续三级降级。（3）执行计划诊断（尚未落地）。`nearby_bikes` 的 `abs(current_x - p_x) * 111320 <= r` 属非可搜索（Non-sargable）谓词，`idx_bikes_current_xy` 无法启用，7.9 万车辆规模下恒为顺序扫描；等价 `BETWEEN` 区间改写经基准验证可命中该索引的位图扫描（表 7-2 中 Q5 与 Q5′ 对照）。`heatmap_data` 的 `start_time::date` 日期过滤同理不可走索引。两项区间改写列入 8.2 节后续演进。
 
 = 系统运行维护
 
@@ -91,10 +91,10 @@
 
 #figure(
   three-line-table(
-    columns: (18%, 20%, 62%),
+    columns: (19%, 16%, 65%),
     align: (left + horizon, center + horizon, left + horizon),
     header: ([运维项], [建议周期], [执行方式与校验标准]),
-    ([逻辑全量备份], [每日凌晨], [执行 pg_dump -F c 压缩归档（当前约 3.8 MB），定期 pg_restore 演练]),
+    ([逻辑全量备份], [每日凌晨], [执行 pg_dump -F c 压缩归档（约 3.8 MB），定期恢复演练]),
     ([分级日志巡检], [每日 / 实时], [检索 logs/YYYY-MM-DD/ERROR.log 与 WARNING.log 定位异常]),
     ([服务存活探测], [每 30 s], [请求 GET /health 校验返回 status=ok；确认 Watchdog 无异常退出]),
     ([安全与参数治理], [上线前 / 按需], [收敛 CORS 域名并启用 HTTPS；经 app_config 免重启热调时间刻度]),

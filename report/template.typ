@@ -30,10 +30,10 @@
 }
 
 // 带语言标签的代码块
-#let code-block(lang: "", code) = {
+#let code-block(lang: "", breakable: true, code) = {
   block(
     width: 100%,
-    breakable: true,
+    breakable: breakable,
     inset: (x: 10pt, y: 7pt),
     fill: light-bg,
     stroke: (left: 2.5pt + navy, rest: 0.5pt + border-gray),
@@ -176,6 +176,8 @@
     gap: 0.55em,
   )
   set figure.caption(separator: " ")
+
+  show figure: set block(above: 0.95em, below: 0.95em)
 
   show figure.where(kind: table): set figure(supplement: [表])
   show figure.where(kind: table): set figure.caption(position: top)

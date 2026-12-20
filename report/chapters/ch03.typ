@@ -45,7 +45,7 @@
 
 #figure(
   three-line-table(
-    columns: (17%, 11%, 46%, 26%),
+    columns: (17%, 9%, 47%, 27%),
     align: (left + horizon, center + horizon, left + horizon, left + horizon),
     header: ([名称], [类别], [数据组成表达式], [流向 / 存储说明]),
     ([开锁请求流], [数据流], [user_id + bike_id + start_location_x/y + start_time], [普通用户 → P3 → D3 / D2]),
@@ -54,14 +54,14 @@
     ([报修处置流], [数据流], [fault_id + action('repair' | 'scrap') + handle_time], [管理员 → P4 → D4 / D2]),
     ([热力网格流], [数据流], [kind('start' | 'end') + date_range → {x, y, weight}\*], [D3 → P6 → 管理员]),
     ([D1～D5 业务库], [存储], [users / bikes / orders / faults / transactions], [持久化核心业务与账目]),
-    ([D6 参数库], [存储], [app_config(key, normal/sim) + app_state(sim_mode)], [时间刻度双值与全局模式]),
+    ([D6 参数库], [存储], [app_config(key, normal/sim) + app_state(sim_mode)], [时间刻度双值与模拟开关]),
   ),
   caption: [核心数据流与数据存储数据字典],
 ) <tab-dd-flow>
 
 #figure(
   three-line-table(
-    columns: (20%, 15%, 29%, 36%),
+    columns: (18%, 11%, 35%, 36%),
     align: (left + horizon, left + horizon, left + horizon, left + horizon),
     header: ([数据项], [逻辑类型], [值域 / 编码规则], [业务约束说明]),
     ([role / credit], [整数], [role ∈ {0, 1}；credit ∈ [0, 200]], [初始信用 100；< 60 禁开锁]),

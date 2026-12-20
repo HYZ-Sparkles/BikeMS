@@ -38,13 +38,13 @@ BikeMS 构建基于 PostgreSQL 与前后端分离架构的共享单车管理平�
 
 #figure(
   three-line-table(
-    columns: (22%, 22%, 56%),
+    columns: (20%, 22%, 58%),
     align: (left + horizon, left + horizon, left + horizon),
     header: ([术语 / 缩略语], [英文标识], [规范定义与业务边界]),
     ([BikeMS], [Bike Management System], [本文设计与实现的共享单车数据库应用管理系统]),
     ([异常订单], [Abnormal Order], [关锁结算时余额不足进入待支付挂起态（status=2）的订单]),
     ([自动锁车], [Auto-lock / Watchdog], [进行中订单超过静止超时无有效位移时由后台协程自动结算]),
-    ([模拟模式], [Simulation Mode], [全局演示开关，经参数表将四项时间刻度即时切为秒级演示值]),
+    ([模拟模式], [Simulation Mode], [全局演示开关，经参数表将四项刻度切为秒级演示值]),
     ([naive UTC], [Naive UTC Timestamp], [无时区偏移的协调世界时时间戳，全库统一由应用层生成]),
     ([GCJ-02], [Guojia Cehui Ju 02], [国测局火星坐标系，与历史样本及高德地图底图一致]),
     ([3NF / MVCC], [3rd Normal Form / MVCC], [第三范式（消除部分与传递依赖）与多版本并发控制机制]),
@@ -60,7 +60,7 @@ BikeMS 构建基于 PostgreSQL 与前后端分离架构的共享单车管理平�
 
 #figure(
   three-line-table(
-    columns: (16%, 26%, 58%),
+    columns: (14%, 25%, 61%),
     align: (left + horizon, left + horizon, left + horizon),
     header: ([架构层级], [选用技术与版本], [选型依据与核心优势]),
     ([数据库], [PostgreSQL 17.12#cref(6)], [支持标准 SQL、CHECK 约束、部分唯一索引、触发器/过程、JSONB 与高并发 MVCC，可平滑扩展 PostGIS#cref(7)]),

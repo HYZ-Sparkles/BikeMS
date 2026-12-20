@@ -26,7 +26,7 @@ BikeMS 采用前后端分离的四层架构（表现层、接口与鉴权层、�
 
 仓库采用前后端分离、`src` 包布局与 SQL 脚本集中管理结构，核心目录树如下：
 
-#code-block(lang: "text", "BikeMS/
+#code-block(lang: "text", breakable: false, "BikeMS/
 ├── data/mobike_shanghai_sample_updated.csv  # 摩拜历史样本
 ├── docs/adr/                                # 14 份架构决策记录
 ├── backend/
@@ -127,17 +127,20 @@ BikeMS 采用前后端分离的四层架构（表现层、接口与鉴权层、�
 
 按关系模式转换规则#cref(10)映射出七个标准关系模式（下划线为主键，斜体标外键）：
 
-（1）users(#underline[user_id], username, password, balance, credit, role, pwd_changed_at, created_at, last_login)
+#[
+  #set par(justify: false)
+  （1）users(#underline[user_id], username, password, balance, credit, role, pwd_changed_at, created_at, last_login)
 
-（2）bikes(#underline[bike_id], status, current_x, current_y, total_rides, last_maintenance, created_at)
+  （2）bikes(#underline[bike_id], status, current_x, current_y, total_rides, last_maintenance, created_at)
 
-（3）orders(#underline[order_id], _user_id_(FK), _bike_id_(FK), status, start_time, start_location_x, start_location_y, end_time, end_location_x, end_location_y, track, distance)
+  （3）orders(#underline[order_id], _user_id_(FK), _bike_id_(FK), status, start_time, start_location_x, start_location_y, end_time, end_location_x, end_location_y, track, distance)
 
-（4）faults(#underline[fault_id], _bike_id_(FK), _user_id_(FK), fault_type, description, status, create_time, handled_time)
+  （4）faults(#underline[fault_id], _bike_id_(FK), _user_id_(FK), fault_type, description, status, create_time, handled_time)
 
-（5）transactions(#underline[transaction_id], _user_id_(FK), type, amount, _related_id_(FK), create_time)
+  （5）transactions(#underline[transaction_id], _user_id_(FK), type, amount, _related_id_(FK), create_time)
 
-（6）app_config(#underline[key], normal_value, sim_value) 与 app_state(#underline[id], sim_mode)
+  （6）app_config(#underline[key], normal_value, sim_value) 与 app_state(#underline[id], sim_mode)
+]
 
 表 4-6 汇总了各关系表的完整性约束与外键级联策略。
 

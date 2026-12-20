@@ -33,7 +33,7 @@
 
 #figure(
   three-line-table(
-    columns: (27%, 12%, 23%, 12%, 26%),
+    columns: (26%, 12%, 24%, 13%, 25%),
     align: (left + horizon, left + horizon, left + horizon, right + horizon, left + horizon),
     header: ([索引名称], [所属表], [索引列与谓词], [实测体积], [服务查询与并发语义]),
     ([idx_bikes_status], [bikes], [(status)], [512 kB], [监控按状态筛选与轮询]),
@@ -41,10 +41,10 @@
     ([idx_orders_user_start], [orders], [(user_id, start_time)], [4,504 kB], [用户骑行历史倒序分页]),
     ([idx_orders_bike_start], [orders], [(bike_id, start_time)], [4,280 kB], [单车骑行历史倒序分页]),
     ([idx_orders_start_time], [orders], [(start_time)], [1,904 kB], [按日统计与热力图过滤]),
-    ([uq_orders_user_inprogress], [orders], [UNIQUE(user_id) WHERE status=0], [16 kB], [防并发：同人至多一进行中单]),
-    ([uq_orders_bike_inprogress], [orders], [UNIQUE(bike_id) WHERE status=0], [16 kB], [防并发：同车至多一进行中单]),
-    ([idx_transactions_user_time], [transactions], [(user_id, create_time)], [16 kB], [个人与后台流水倒序分页]),
-    ([idx_faults_status], [faults], [(status)], [8 kB], [待处理故障队列快速过滤]),
+    ([uq_orders_user_inprogress], [orders], [UNIQUE(user_id) WHERE status=0], [16 kB], [防并发：同人至多一单]),
+    ([uq_orders_bike_inprogress], [orders], [UNIQUE(bike_id) WHERE status=0], [16 kB], [防并发：同车至多一单]),
+    ([idx_transactions_user_time], [transactions], [(user_id, create_time)], [16 kB], [个人与后台流水分页]),
+    ([idx_faults_status], [faults], [(status)], [8 kB], [待处理故障队列过滤]),
   ),
   caption: [数据库二级索引与部分唯一索引设计表],
 ) <tab-indexes>
@@ -55,25 +55,25 @@
 
 #figure(
   three-line-table(
-    columns: (13%, 25%, 18%, 44%),
+    columns: (12%, 23%, 19%, 46%),
     align: (center + horizon, left + horizon, left + horizon, left + horizon),
     header: ([对象类别], [对象名称], [触发时机 / 参数], [核心职责与业务规则]),
-    ([触发器], [trg_orders_before_insert], [BEFORE INSERT orders], [执行五项开锁校验，不满足抛中文 P0001 异常]),
-    ([触发器], [trg_faults_after_insert], [AFTER INSERT faults], [车辆转故障（2）；报修人信用 +5（LEAST 封顶 200）]),
-    ([触发器], [trg_faults_after_handle], [AFTER UPDATE faults], [WHEN 0→1 且时刻非空，故障车恢复正常并写维护时刻]),
-    ([过程/函数], [recharge], [(user_id, amount, ts)], [校验正金额，原子加余额并记 type=0 充值流水]),
+    ([触发器], [trg_orders_before_insert], [BEFORE INSERT orders], [五项开锁校验，违例抛中文 P0001 异常]),
+    ([触发器], [trg_faults_after_insert], [AFTER INSERT faults], [车转故障（2）；报修人信用 +5（上限 200）]),
+    ([触发器], [trg_faults_after_handle], [AFTER UPDATE faults], [0→1 且时刻非空时车复位并记维护时刻]),
+    ([过程/函数], [recharge], [(user_id, amount, ts)], [校验正金额，原子加余额并记 type=0 流水]),
     ([过程/函数], [get_config], [(key) → INT], [按 sim_mode 取双值刻度；缺行回退默认值，未知键抛错]),
     ([过程/函数], [nearby_bikes], [(x, y, radius)], [包围盒粗滤加 Haversine 精算，升序返回最多 50 辆车]),
     ([过程/函数], [start_ride], [(uid, bid, x, y, ts)], [插 status=0 订单并置车为 1，由触发器与部分索引防重]),
-    ([过程/函数], [geo_distance_m], [(x1, y1, x2, y2)], [IMMUTABLE 球面距离函数（R=6,371,000 m）]),
-    ([过程/函数], [calc_ride_fee], [(start, end)], [全局计费唯一事实源，动态读取免费与计费单位]),
+    ([过程/函数], [geo_distance_m], [(x1, y1, x2, y2)], [IMMUTABLE 球面距离（R=6,371,000 m）]),
+    ([过程/函数], [calc_ride_fee], [(start, end)], [计费唯一源，动态读取免费与计费单位]),
     ([过程/函数], [end_ride], [(oid, x, y, ts, auto)], [统一结算：FOR UPDATE、折线测距、扣款/异常、释放车辆]),
     ([过程/函数], [handle_fault], [(fid, action, ts)], [报修闭环：行锁后执行 scrap 报废或交触发器 repair 复位]),
-    ([过程/函数], [heatmap_data], [(kind, start, end)], [按起/终点坐标保留 3 位小数（约 100 m 网格）计数聚合]),
+    ([过程/函数], [heatmap_data], [(kind, start, end)], [坐标保留 3 位小数（约 100 m 网格）聚合]),
     ([统计视图], [v_bike_status_summary], [只读聚合], [按 bikes.status 分组统计四态车辆数量]),
     ([统计视图], [v_daily_stats], [只读聚合], [订单量与消费流水按日聚合后 FULL OUTER JOIN 补零]),
     ([统计视图], [v_user_ride_stats], [只读聚合], [汇总每用户总次数、已结束时长、总里程与总消费]),
-    ([统计视图], [v_pending_faults], [只读联查], [联查待处理报修的车辆状态与可空报修人用户名]),
+    ([统计视图], [v_pending_faults], [只读联查], [联查待处理报修的车辆状态与报修人（可空）]),
   ),
   caption: [数据库触发器、存储过程/函数与统计视图清单],
 ) <tab-db-objects>
@@ -104,7 +104,7 @@
 
 #figure(
   three-line-table(
-    columns: (12%, 30%, 12%, 46%),
+    columns: (11%, 30%, 14%, 45%),
     align: (left + horizon, left + horizon, center + horizon, left + horizon),
     header: ([模块], [HTTP 方法与路径], [鉴权], [核心输入输出与业务说明]),
     ([auth], [POST /auth/register, /login], [公开], [注册写 bcrypt；登录签 24 h JWT]),
@@ -112,7 +112,7 @@
     ([users], [POST /users/me/recharge; GET /users/me/transactions, /me/faults], [登录用户], [调用 recharge 入账；分页筛选个人流水与报修记录]),
     ([bikes], [GET /bikes/nearby, /bikes/{id}], [登录用户], [调用 nearby_bikes 升序返 ≤ 50 车；查车辆公开详情]),
     ([orders], [POST /orders/unlock, /{id}/track], [本人登录], [调用 start_ride 五项校验开锁；追加 JSONB 轨迹（上限 2,000）]),
-    ([orders], [POST /orders/{id}/lock, /{id}/settle], [本人登录], [调用 end_ride 结算，lock 可同事务附带 fault 报修]),
+    ([orders], [POST /orders/{id}/lock, /{id}/settle], [本人登录], [调用 end_ride 结算，lock 可同事务附带报修]),
     ([orders], [GET /orders/me/current, /me/last, /me/abnormal, /me/history, /{id}], [本人/管理员], [查进行中单、最近一单、异常单、分页历史及单单轨迹回放（/{id} 管理员亦可）]),
     ([sim], [GET /sim/status; POST /sim/toggle], [登录用户], [查询或翻转全局模拟开关并返回当前四项时间刻度]),
     ([stats], [GET /stats/overview, /daily, /heatmap], [管理员], [查运营总览、v_daily_stats 双轴及 heatmap_data 网格]),
@@ -134,6 +134,6 @@ $ d = 2 R arcsin sqrt(sin^2((Delta phi) / 2) + cos phi_1 cos phi_2 sin^2((Delta 
 
 （2）动态刻度分段计费算法。记有效时长 $Delta t = max(t_"end" - t_"start", 0)$（秒），动态免费窗 $T_"free" = "get_config"("free_duration")$、计费单位 $T_"unit" = "get_config"("billing_unit")$，费用 $F$（元）计算如下：
 
-$ F(Delta t) = cases(0.00 & "if " Delta t <= T_"free", ceil(Delta t / T_"unit") times 1.00 & "if " Delta t > T_"free") $ <eq-fee>
+$ F(Delta t) = cases(0.00 & "if " Delta t <= T_"free", ceil((Delta t) / T_"unit") times 1.00 & "if " Delta t > T_"free") $ <eq-fee>
 
 （3）自动锁车累计锚点算法。模拟移动每秒上报约 10 m，相邻两点差永远小于 30 m 阈值。Watchdog 以开锁起点为初始锚点，遍历轨迹序列，仅当某点距当前锚点球面净位移 $d >= 30 " m"$ 时才更新锚点并重置静止计时；同时以 0.5 s 切片重读 `watchdog_interval`，使模式切换在 1 s 内生效。
