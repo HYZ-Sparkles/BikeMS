@@ -4,9 +4,9 @@
 
 == 数据库初始化与历史数据清洗导入
 
-一键初始化脚本 `backend/scripts/init_db.py` 按三阶段幂等建库：（1）依次执行 `schema.sql`、`seed.sql`、`triggers.sql`、`procedures.sql` 与 `views.sql` 重建全部对象；（2）以标准库 `csv` 流式读入 102,361 行上海摩拜采样数据，剔除哨兵终点 $(120.487, 31.477) plus.minus 0.01 degree$ 附近的 4 行与直线速度超 35 km/h 的 5 行（重叠 3 行，净丢 6 行），有效入库 102,355 条历史订单并派生 16,886 名用户与 79,060 辆单车；（3）注册管理员账号。
+一键初始化脚本 `backend/scripts/init_db.py` 按三阶段幂等建库：（1）依次执行 `schema.sql`、`seed.sql`、`triggers.sql`、`procedures.sql` 与 `views.sql` 重建全部对象；（2）以标准库 `csv` 流式读入 102,361 行上海摩拜采样数据，剔除哨兵终点 $(120.487, 31.477) plus.minus 0.01 degree$ 附近的 4 行与直线速度超 35 km/h 的 5 行（重叠 3 行，净丢 6 行），有效入库 102,355 条历史订单并派生 16,887 名用户与 79,060 辆单车；（3）注册管理员账号。
 
-为兼顾导入效率与数据一致，流水线实施了四项优化：① 时间统一减 8 h 转 naive UTC；② 派生用户共用单个随机不可知口令的 bcrypt 哈希，避免万级重复哈希；③ 车辆位置取该车 `(end_time, order_id)` 最大单终点，`distance` 按式 `(5-1)` 回填；④ 导入前临时禁用 `trg_orders_before_insert`（无超级用户权限时自动降级为 `ALTER TABLE orders DISABLE TRIGGER`），借 `asyncpg.copy_records_to_table` 二进制 COPY 写入后调用 `setval()` 推进序列并恢复触发器。全流程实测耗时约 4.1 s。
+为兼顾导入效率与数据一致，流水线实施了四项优化：① 时间统一减 8 h 转 naive UTC；② 派生用户共用单个随机不可知口令的 bcrypt 哈希，避免万级重复哈希；③ 车辆位置取该车 `(end_time, order_id)` 最大单终点，`distance` 按式 `(5-1)` 回填；④ 导入前临时禁用 `trg_orders_before_insert`（无超级用户权限时自动降级为 `ALTER TABLE orders DISABLE TRIGGER`），借 `asyncpg.copy_records_to_table` 二进制 COPY 写入后调用 `setval()` 推进序列并恢复触发器。全流程实测耗时约 4 s。
 
 == 后端核心模块实现
 
@@ -20,10 +20,16 @@
     model_config = SettingsConfigDict(
         env_file=(_REPO_ROOT / \".env\", \".env\"),
         env_file_encoding=\"utf-8\",
+        case_sensitive=False,
+        extra=\"ignore\",
     )
 
+settings = get_settings()
+
 engine = create_async_engine(
-    get_settings().database_url, echo=False, poolclass=NullPool
+    settings.database_url,
+    echo=False,
+    poolclass=NullPool,
 )
 AsyncSessionLocal = async_sessionmaker(
     engine, class_=AsyncSession,
@@ -51,7 +57,7 @@ UPDATE users SET balance = balance - v_fee
  WHERE user_id = v_order.user_id AND balance >= v_fee;
 v_paid := FOUND;")
 
-（3）全量车辆监控查询。`GET /api/v1/admin/bikes/monitor` 使用带 `b.status = 1` 谓词短路的 `LEFT JOIN LATERAL`：非骑行车对 `orders` 零扫描，骑行中车辆经部分唯一索引提取 JSONB 轨迹尾点 `track -> -1`，仅返回编号、状态与坐标四列以压减传输体积。
+（3）全量车辆监控查询。`GET /api/v1/admin/bikes/monitor` 使用带 `b.status = 1` 谓词的 `LEFT JOIN LATERAL`：非骑行车不读取订单堆表（LATERAL 子查询仅探测进行中订单的部分唯一索引），骑行中车辆经该索引提取 JSONB 轨迹尾点 `track -> -1`，仅返回编号、状态与坐标四列以压减传输体积。
 
 == 前端交互与全局模拟模式实现
 
@@ -71,7 +77,7 @@ v_paid := FOUND;")
   caption: [系统登录入口（左）与地图骑行及模拟移动界面（右）],
 ) <fig-ui-1>
 
-图 6-2 展示了订单 `#1807870` 历史轨迹回放弹窗（左，显示里程 `433 m` 与实付 `3.00 元`）及管理后台运营总览界面（右，实时汇总 `16,889` 用户、`79,060` 车辆与 `102,361` 订单及每日双轴图）。
+图 6-2 展示了订单 `#1807870` 历史轨迹回放弹窗（左，显示里程 `433 m` 与实付 `3.00 元`）及管理后台运营总览界面（右，实时汇总 `16,889` 用户、`79,060` 车辆与 `102,361` 订单——含联调期间注册的 2 个账号与 6 笔演示订单——及每日双轴图）。
 
 #figure(
   grid(

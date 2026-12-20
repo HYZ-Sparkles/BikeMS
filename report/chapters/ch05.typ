@@ -100,22 +100,26 @@
 
 === 关键接口详细设计
 
-后端七个路由模块挂载于 `/api/v1`，共提供 28 个业务端点及 `/health` 探针，统一将 Pydantic 校验错误译为 422、PostgreSQL 业务异常（P0001 / 23505）译为 400 中文提示。核心 API 清单如表 5-4 所示。
+后端七个路由模块挂载于 `/api/v1`，共提供 32 个业务端点及 `/health` 探针；Pydantic 校验错误由框架默认返回 422，PostgreSQL 业务异常 `P0001` 按触发器或过程抛出的中文原因返回 400，并发重复开锁触发的部分唯一索引冲突 `23505` 译为 409 并按约束名给出提示。核心 API 清单如表 5-4 所示。
 
 #figure(
   three-line-table(
     columns: (12%, 30%, 12%, 46%),
     align: (left + horizon, left + horizon, center + horizon, left + horizon),
     header: ([模块], [HTTP 方法与路径], [鉴权], [核心输入输出与业务说明]),
-    ([auth], [POST /auth/register, /login, /change-password], [公开/登录], [注册写 bcrypt；登录签 24 h JWT；改密刷新 pwd_changed_at]),
-    ([users], [POST /users/me/recharge; GET .../transactions, /faults], [登录用户], [调用 recharge 入账；分页筛选个人流水与报修记录]),
+    ([auth], [POST /auth/register, /login], [公开], [注册写 bcrypt；登录签 24 h JWT]),
+    ([auth], [GET /auth/profile; POST /auth/change-password], [登录用户], [查当前用户资料；改密同事务刷新 pwd_changed_at]),
+    ([users], [POST /users/me/recharge; GET /users/me/transactions, /me/faults], [登录用户], [调用 recharge 入账；分页筛选个人流水与报修记录]),
     ([bikes], [GET /bikes/nearby, /bikes/{id}], [登录用户], [调用 nearby_bikes 升序返 ≤ 50 车；查车辆公开详情]),
     ([orders], [POST /orders/unlock, /{id}/track], [本人登录], [调用 start_ride 五项校验开锁；追加 JSONB 轨迹（上限 2,000）]),
     ([orders], [POST /orders/{id}/lock, /{id}/settle], [本人登录], [调用 end_ride 结算，lock 可同事务附带 fault 报修]),
-    ([orders], [GET /orders/me/current, /abnormal, /history, /{id}], [本人登录], [查进行中单、异常单、分页历史及单单轨迹回放]),
+    ([orders], [GET /orders/me/current, /me/last, /me/abnormal, /me/history, /{id}], [本人/管理员], [查进行中单、最近一单、异常单、分页历史及单单轨迹回放（/{id} 管理员亦可）]),
     ([sim], [GET /sim/status; POST /sim/toggle], [登录用户], [查询或翻转全局模拟开关并返回当前四项时间刻度]),
     ([stats], [GET /stats/overview, /daily, /heatmap], [管理员], [查运营总览、v_daily_stats 双轴及 heatmap_data 网格]),
-    ([admin], [GET /admin/bikes/monitor, /faults, /stats/users, /bikes], [管理员], [LATERAL 全量监控与轮询、待处理报修、排行及强制结束]),
+    ([admin], [GET /admin/bikes/monitor, /admin/orders/ongoing; POST /admin/orders/{id}/force-end], [管理员], [LATERAL 全量监控与轮询、进行中订单列表及强制结束]),
+    ([admin], [GET /admin/faults; POST /admin/faults/{id}/handle], [管理员], [待处理报修队列；repair / scrap 两种处置出口]),
+    ([admin], [GET /admin/stats/users, /admin/stats/bikes], [管理员], [v_user_ride_stats 用户排行与车辆使用频率分页]),
+    ([admin], [GET /admin/users/{id}/transactions, /admin/bikes/{id}/orders], [管理员], [任意用户流水分页对账；单车骑行历史分页]),
   ),
   caption: [核心 RESTful API 接口清单表（前缀 /api/v1）],
 ) <tab-api>

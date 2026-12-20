@@ -15,7 +15,7 @@ BikeMS 采用前后端分离的四层架构（表现层、接口与鉴权层、�
 
 === 功能模块划分与认证方案
 
-系统纵向划分为七个高内聚功能模块，分别映射后端七个路由模块与前端功能视图，如图 4-2 所示。所有列表接口统一返回包含 `items`、`total`、`page`、`page_size` 的分页结构。认证采用无状态 Bearer JWT，无需引入额外会话缓存：Axios 拦截器自动附加令牌并在 401 时清空状态回退登录页；改密时同事务更新 `password` 与 `pwd_changed_at`，鉴权依赖校验 `iat >= pwd_changed_at` 即可实现旧登录态全局失效。
+系统纵向按业务域划分为七个高内聚功能模块，如图 4-2 所示；后端对应 auth、users、bikes、orders、sim、stats、admin 七个路由模块（故障报修与交易流水的端点分别随 admin、users 路由实现），前端对应登录、地图骑行、用户管理与分页签管理后台视图。所有列表接口统一返回包含 `items`、`total`、`page`、`page_size` 的分页结构。认证采用无状态 Bearer JWT，无需引入额外会话缓存：Axios 拦截器自动附加令牌并在 401 时清空状态回退登录页；改密时同事务更新 `password` 与 `pwd_changed_at`，鉴权依赖校验 `iat >= pwd_changed_at` 即可实现旧登录态全局失效。
 
 #figure(
   image("../assets/diagrams/fig4_2_modules.svg", width: 94%),
@@ -36,9 +36,9 @@ BikeMS 采用前后端分离的四层架构（表现层、接口与鉴权层、�
 │   │   └── triggers.sql / procedures.sql / views.sql
 │   ├── src/bikems/                          # 核心包与 7 路由
 │   │   ├── main.py / config.py / database.py / core.py
-│   │   ├── models.py / schemas.py / timeutil.py
+│   │   ├── models.py / schemas.py / timeutil.py / sql_scripts.py
 │   │   ├── initdb.py / watchdog.py / routers/
-│   ├── scripts/                             # 一键初始化脚本
+│   ├── scripts/                             # 初始化 / 注册管理员 / 性能基准脚本
 │   └── tests/                               # 12 套集成测试
 ├── frontend/src/                            # Vue 3 前端源码
 └── logs/                                    # 按日期分级日志")
