@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="520" viewBox="0 0 880 520">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+  </marker>
+  <marker id="arrow-navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B365D"/>
+  </marker>
+  <marker id="arrow-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#334155" stroke-width="1.4"/>
+  </marker>
+</defs>
+<rect width="880" height="520" fill="#FFFFFF"/>
+<rect x="170" y="16" width="540" height="488" rx="8" fill="#FAFBFD" stroke="#1B365D" stroke-width="1.5"/>
+<text x="440" y="38" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="14" fill="#1B365D" font-weight="bold" text-anchor="middle">BikeMS 共享单车管理系统</text>
+<circle cx="75" cy="130" r="11" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="75" y1="141" x2="75" y2="168" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="60" y1="150" x2="90" y2="150" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="75" y1="168" x2="63" y2="186" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="75" y1="168" x2="87" y2="186" stroke="#1B365D" stroke-width="1.6"/>
+<text x="75" y="203" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="12" fill="#1B365D" font-weight="bold" text-anchor="middle">普通用户</text>
+<circle cx="75" cy="345" r="11" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="75" y1="356" x2="75" y2="383" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="60" y1="365" x2="90" y2="365" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="75" y1="383" x2="63" y2="401" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="75" y1="383" x2="87" y2="401" stroke="#1B365D" stroke-width="1.6"/>
+<text x="75" y="418" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="12" fill="#1B365D" font-weight="bold" text-anchor="middle">Watchdog 守护</text>
+<circle cx="805" cy="225" r="11" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="805" y1="236" x2="805" y2="263" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="790" y1="245" x2="820" y2="245" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="805" y1="263" x2="793" y2="281" stroke="#1B365D" stroke-width="1.6"/>
+<line x1="805" y1="263" x2="817" y2="281" stroke="#1B365D" stroke-width="1.6"/>
+<text x="805" y="298" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="12" fill="#1B365D" font-weight="bold" text-anchor="middle">管理员</text>
+<ellipse cx="310" cy="76" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="80" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">注册 / 登录 / 改密</text>
+<ellipse cx="310" cy="132" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="136" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">余额充值与流水查询</text>
+<ellipse cx="310" cy="188" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="192" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">附近车辆检索与详情</text>
+<ellipse cx="310" cy="246" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="250" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">开锁骑行与轨迹上报</text>
+<ellipse cx="310" cy="306" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="310" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">手动关锁与结算</text>
+<ellipse cx="310" cy="366" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="370" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">异常订单主动结清</text>
+<ellipse cx="310" cy="422" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="426" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">骑行历史与轨迹回放</text>
+<ellipse cx="310" cy="474" rx="92" ry="22" fill="#EFF6FF" stroke="#1B365D" stroke-width="1.2"/>
+<text x="310" y="478" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">切换全局模拟模式</text>
+<ellipse cx="575" cy="76" rx="96" ry="22" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+<text x="575" y="80" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">运营总览与每日统计</text>
+<ellipse cx="575" cy="132" rx="96" ry="22" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+<text x="575" y="136" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">骑行热力图分布分析</text>
+<ellipse cx="575" cy="188" rx="96" ry="22" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+<text x="575" y="192" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">全量车辆实时监控</text>
+<ellipse cx="575" cy="246" rx="96" ry="22" fill="#FFFBEB" stroke="#B45309" stroke-width="1.2"/>
+<text x="575" y="250" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">开锁五项资格校验</text>
+<ellipse cx="575" cy="306" rx="96" ry="22" fill="#FFFBEB" stroke="#B45309" stroke-width="1.2"/>
+<text x="575" y="310" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">故障报修与信用+5</text>
+<ellipse cx="575" cy="366" rx="96" ry="22" fill="#FFFBEB" stroke="#B45309" stroke-width="1.2"/>
+<text x="575" y="370" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">静止超时自动锁车</text>
+<ellipse cx="575" cy="422" rx="96" ry="22" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+<text x="575" y="426" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">故障处理（修复/报废）</text>
+<ellipse cx="575" cy="474" rx="96" ry="22" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.2"/>
+<text x="575" y="478" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="normal" text-anchor="middle">用户统计与流水对账</text>
+<line x1="95" y1="165" x2="218" y2="76" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="132" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="188" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="246" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="306" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="366" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="422" stroke="#334155" stroke-width="1.0"/>
+<line x1="95" y1="165" x2="218" y2="474" stroke="#334155" stroke-width="1.0"/>
+<path d="M 95 375 L 150 375 L 150 400 L 455 400 L 479 372" fill="none" stroke="#B45309" stroke-width="1.1" marker-end="url(#arrow)"/>
+<line x1="785" y1="255" x2="671" y2="76" stroke="#0F766E" stroke-width="1.0"/>
+<line x1="785" y1="255" x2="671" y2="132" stroke="#0F766E" stroke-width="1.0"/>
+<line x1="785" y1="255" x2="671" y2="188" stroke="#0F766E" stroke-width="1.0"/>
+<line x1="785" y1="255" x2="671" y2="422" stroke="#0F766E" stroke-width="1.0"/>
+<line x1="785" y1="255" x2="671" y2="474" stroke="#0F766E" stroke-width="1.0"/>
+<line x1="785" y1="255" x2="671" y2="366" stroke="#0F766E" stroke-width="1.0" stroke-dasharray="4,3"/>
+<rect x="704" y="316" width="48" height="16" rx="2" fill="#FFFFFF" stroke="none" stroke-width="0"/>
+<text x="728" y="328" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.5" fill="#0F766E" font-weight="normal" text-anchor="middle">强制结束</text>
+<line x1="402" y1="246" x2="479" y2="246" stroke="#334155" stroke-width="1.0" stroke-dasharray="4,3" marker-end="url(#arrow-open)"/>
+<text x="440" y="239" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.5" fill="#475569" font-weight="normal" text-anchor="middle">«include»</text>
+<line x1="479" y1="306" x2="402" y2="306" stroke="#334155" stroke-width="1.0" stroke-dasharray="4,3" marker-end="url(#arrow-open)"/>
+<text x="440" y="299" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.5" fill="#475569" font-weight="normal" text-anchor="middle">«extend»</text>
+</svg>
