@@ -28,7 +28,7 @@ BikeMS 采用前后端分离的四层架构（表现层、接口与鉴权层、�
 
 #code-block(lang: "text", "BikeMS/
 ├── data/mobike_shanghai_sample_updated.csv  # 摩拜历史样本
-├── docs/adr/                                # 11 份架构决策记录
+├── docs/adr/                                # 14 份架构决策记录
 ├── backend/
 │   ├── pyproject.toml / uv.lock             # uv 依赖与版本锁
 │   ├── sql/                                 # 幂等脚本按序装载
