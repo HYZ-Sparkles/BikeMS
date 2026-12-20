@@ -95,4 +95,4 @@ v_paid := FOUND;")
   caption: [管理后台骑行热力图（左）与全量车辆点聚合监控界面（右）],
 ) <fig-ui-3>
 
-联调阶段共修复三类典型问题：（1）早期依赖数据库 `DEFAULT now()` 引发东八区与 JWT UTC 偏差 8 h，统一切为应用层 naive UTC 后根治；（2）非超级用户执行 `session_replication_role` 报权限不足，引入 `ALTER TABLE ... DISABLE TRIGGER` 自动降级解决；（3）直接渲染 7.9 万个地图 DOM 标记卡顿，切换高德点聚合与 `?status=1` 增量轮询后恢复流畅。
+联调与验收阶段处理的典型问题如下：（1）时间口径。原型阶段表结构使用 `DEFAULT CURRENT_TIMESTAMP`，受数据库服务器 +08 时区影响会与 JWT 的 UTC 时刻产生 8 h 偏差，设计定稿时统一改为应用层写入 naive UTC，全库 SQL 不再调用 `now()`；（2）导入期触发器禁用。非超级用户执行 `SET session_replication_role` 报权限不足，`initdb` 引入 `ALTER TABLE ... DISABLE TRIGGER` 自动降级；（3）热力图渲染。GUI 验收发现缩放层级较小时约 100 m 原始网格叠加过饱和，高德热力图高值回绕出现「蓝洞」，改为前端按缩放层级先合并为粗网格，并估算局部叠加峰值作为热力图 `max`；（4）监控地图刷新并发。60 s 全量兜底刷新与 4 s 增量轮询可能并发重聚类，引入 `refreshing` 互斥；模拟移动到达后「终点」标记残留，改为由引擎状态 `watch` 派生标记的设定与清除。
