@@ -59,7 +59,7 @@
 
 == 系统问题发现、改进与完善
 
-结合测试与执行计划剖析，完成三项关键改进验证：（1）诊断出 `nearby_bikes` 原版 `abs(current_x - p_x) * 111320 <= r` 属非可搜索（Non-sargable）谓词导致退化为全表扫描（5.510 ms），改写为等价 `BETWEEN` 范围谓词后立即命中 `idx_bikes_current_xy` 位图扫描，耗时降至 0.573 ms（提速 9.6 倍）；（2）将异步引擎改为 `NullPool` 消除多事件循环测试冲突，实现 122 项测试零偶发失败；（3）在 `end_ride` 入口增加 `p_end_time IS NULL` 显式校验，堵住空时间戳被 `GREATEST` 静默按免费结单的资损漏洞。
+结合双轴代码评审与执行计划剖析，完成三项关键改进：（1）轨迹上限并发竞态（评审发现）。并发上报可越过 2,000 点上限，且上报与自动锁车、手动关锁并发时，轨迹 `UPDATE` 未命中会被一律误报为 409；修复为在同一条 `UPDATE` 中复检 `jsonb_array_length(track) < 上限`，未命中时回查订单状态以区分「上限已满」与「订单已结束」，前端仅在服务端 `appended` 为真时延伸本地轨迹线，前后端三处同步修复。同轮评审发现 `nearby_bikes` 东西向包围盒按圆心纬度 `cos` 收缩，会把圆心极侧边缘的近车误剔出包络集，改为按赤道每度 111,320 m 放粗，以包络集略增换取不漏召回。（2）导入期触发器禁用的权限降级。`bikemanager` 非超级用户，`SET session_replication_role = replica` 不可用，`initdb` 落地为按名 `ALTER TABLE orders DISABLE TRIGGER`（表属主即可执行），并保留 REPLICA → ALTER → 告警继续三级降级。（3）执行计划诊断（尚未落地）。`nearby_bikes` 的 `abs(current_x - p_x) * 111320 <= r` 属非可搜索（Non-sargable）谓词，`idx_bikes_current_xy` 无法启用，7.9 万车辆规模下恒为顺序扫描；等价 `BETWEEN` 区间改写经基准验证可命中该索引的位图扫描（表 7-2 中 Q5 与 Q5′ 对照）。`heatmap_data` 的 `start_time::date` 日期过滤同理不可走索引。两项区间改写列入 8.2 节后续演进。
 
 = 系统运行维护
 
@@ -84,7 +84,7 @@
 
 == 系统局限性与后续演进规划
 
-客观评估现状，后续可沿三方向演进：（1）百万级车辆规模下将经纬度升级为 PostGIS `GEOGRAPHY(Point, 4326)` 并建 GiST 空间索引#cref(6)，同步落地 `nearby_bikes` 区间改写；（2）按 `start_time` 对 `orders` 与 `transactions` 实施按月声明式范围分区并归档历史冷数据；（3）上线前将模拟模式收敛为仅管理员或开发环境可用，接入第三方真实支付网关与完整信用分奖惩规则引擎。
+客观评估现状，后续可沿三方向演进：（1）百万级车辆规模下将经纬度升级为 PostGIS `GEOGRAPHY(Point, 4326)` 并建 GiST 空间索引#cref(6)，同步落地 `nearby_bikes` 与 `heatmap_data` 的区间改写；（2）按 `start_time` 对 `orders` 与 `transactions` 实施按月声明式范围分区并归档历史冷数据；（3）上线前将模拟模式收敛为仅管理员或开发环境可用，接入第三方真实支付网关与完整信用分奖惩规则引擎。
 
 #heading(numbering: none, outlined: true)[参考文献] <sec-refs>
 
