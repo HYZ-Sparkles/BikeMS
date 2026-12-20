@@ -4,7 +4,7 @@
 
 == 测试环境与测试策略
 
-测试环境为 Windows 11 64 位、PostgreSQL 17.12、Python 3.13.18、pytest 9.1.1 与 httpx 0.28.1。综合测试以 HTTP 接口为唯一接缝直连真实 PostgreSQL：会话开始按序重放五份 SQL 脚本幂等建库，每例前 `TRUNCATE` 清空业务表并重放 `seed.sql` 复位配置。性能基准则在 102,361 笔订单、79,060 辆单车与 16,889 名用户的真实数据集上，于只读事务内执行 7 轮 `EXPLAIN (ANALYZE, BUFFERS)`（去首轮预热取中位数），对比索引启用与强制禁用索引的耗时。
+测试环境为 Windows 11 64 位、PostgreSQL 17.12、Python 3.13.18、pytest 9.1.1 与 httpx 0.28.1。综合测试以 HTTP 接口为唯一接缝直连真实 PostgreSQL：会话开始按序重放五份 SQL 脚本幂等建库，每例前 `TRUNCATE` 清空业务表并重放 `seed.sql` 复位配置。性能基准由 `backend/scripts/bench_perf.py` 只读执行：在初始化后的开发库（102,355 条导入订单与 6 笔联调订单、79,060 辆单车、16,887 名派生用户加管理员与演示账号）上，对应用真实 SQL 逐条执行 `EXPLAIN (ANALYZE, BUFFERS)`，「索引启用」与「会话级禁用索引扫描」两种模式逐轮交替共 9 轮，去首轮预热后取最小值以抑制后台负载抖动。
 
 == 系统综合功能、异常与并发测试
 
@@ -31,31 +31,33 @@
 
 == 数据库性能测试与对比分析
 
-表 7-2 汇总了真实十万级数据集上核心查询的执行计划与中位耗时对比，图 7-1 直观呈现六项索引查询的加速比。
+表 7-2 汇总了真实十万级数据集上核心查询的执行计划与最小耗时对比，图 7-1 直观呈现其中六项查询的耗时与加速比。
 
 #figure(
   three-line-table(
     columns: (20%, 15%, 13%, 13%, 10%, 29%),
     align: (left + horizon, right + horizon, right + horizon, right + horizon, right + horizon, left + horizon),
-    header: ([查询场景], [规模 / 返回], [优化前 / 无索引], [优化后], [加速比], [优化后执行计划]),
-    ([Q1 用户历史分页], [10.2 万 / 20 行], [4.098 ms], [0.021 ms], [195.1×], [Index Scan (idx_orders_user_start)]),
-    ([Q2 车辆历史分页], [10.2 万 / 11 行], [4.427 ms], [0.030 ms], [147.6×], [Bitmap Index Scan (idx_orders_bike_start)]),
-    ([Q3 单日订单统计], [10.2 万 / 1 行], [5.242 ms], [1.224 ms], [4.3×], [Bitmap Index Scan (idx_orders_start_time)]),
-    ([Q4 开锁防重校验], [10.2 万 / 0 行], [3.979 ms], [0.007 ms], [568.4×], [Index Only Scan (uq_orders_user_inprogress)]),
-    ([Q5 附近检索改写], [7.9 万 / 973 行], [5.510 ms], [0.573 ms], [9.6×], [Bitmap Index Scan (idx_bikes_current_xy)]),
-    ([Q6 骑行监控轮询], [7.9 万 / 0 行], [3.207 ms], [0.024 ms], [133.6×], [Index Scan (idx_bikes_status)]),
-    ([Q7 全量车辆监控], [7.9 万 / 全量], [26.687 ms], [25.852 ms], [1.0×], [LATERAL 谓词短路，orders 零扫描]),
-    ([Q8 7 日热力网格], [10.2 万 / 7,434 格], [21.023 ms], [18.517 ms], [1.1×], [Bitmap Index Scan + HashAggregate]),
+    header: ([查询场景], [规模 / 返回], [无索引], [有索引], [加速比], [有索引时执行计划]),
+    ([Q1 用户历史分页], [10.2 万 / 20 行], [3.337 ms], [0.051 ms], [65.4×], [Index Scan (idx_orders_user_start)]),
+    ([Q2 车辆历史分页], [10.2 万 / 11 行], [5.329 ms], [0.046 ms], [115.8×], [Index Scan (idx_orders_bike_start)]),
+    ([Q3 单日订单统计], [10.2 万 / 1 行], [4.660 ms], [0.397 ms], [11.7×], [Index Only Scan (idx_orders_start_time)]),
+    ([Q4 开锁防重校验], [10.2 万 / 0 行], [4.117 ms], [0.012 ms], [343.1×], [Index Scan（进行中订单部分唯一索引）]),
+    ([Q5 附近检索], [7.9 万 / 50 行], [6.057 ms], [7.222 ms], [—], [Seq Scan（abs() 谓词不可走索引）]),
+    ([Q5′ 附近检索改写候选], [7.9 万 / 50 行], [5.055 ms], [1.539 ms], [3.3×], [Bitmap Index Scan (idx_bikes_current_xy)]),
+    ([Q6 骑行监控轮询], [7.9 万 / 0 行], [2.834 ms], [0.026 ms], [109.0×], [Index Scan (idx_bikes_status)]),
+    ([Q7 全量车辆监控], [7.9 万 / 全量], [47.787 ms], [46.738 ms], [1.0×], [逐车探测部分唯一索引，订单堆表零读取]),
+    ([Q8 7 日热力网格], [10.2 万 / 14,233 格], [75.512 ms], [76.832 ms], [—], [Function Scan，内部 Seq Scan + HashAggregate]),
+    ([Q9 用户骑行统计聚合], [1.69 万 / 全量], [67.210 ms], [58.172 ms], [—], [Seq Scan + HashAggregate（全量聚合）]),
   ),
-  caption: [PostgreSQL 17.12 核心查询性能测试与执行计划对比表],
+  caption: [核心查询性能测试与执行计划对比表（`scripts/bench_perf.py` 实测，PostgreSQL 17.12，9 轮取最小值）],
 ) <tab-perf>
 
 #figure(
   image("../assets/diagrams/fig7_1_perf.svg", width: 93%),
-  caption: [核心数据库查询索引优化前后中位耗时与加速比对比图],
+  caption: [核心查询索引启用前后的最小执行耗时与加速比对比（Q5′ 为尚未并入主干的区间改写候选）],
 ) <fig-perf>
 
-实测表明：开锁校验 `Q4` 借助 16 kB 部分唯一索引走纯索引扫描仅耗时 0.007 ms（提速 568.4 倍）；用户与车辆分页分别提速 195.1 倍与 147.6 倍；全量 7.9 万辆车监控 `Q7` 仅 25.852 ms，增量轮询 `Q6` 仅 0.024 ms；`v_user_ride_stats` 全量聚合耗时 60.139 ms，各项指标均全面达成第 3 章性能目标。
+实测表明：用户与车辆历史分页分别经 `idx_orders_user_start`、`idx_orders_bike_start` 索引扫描仅耗时 0.051 ms 与 0.046 ms（提速 65.4 倍与 115.8 倍）；开锁防重校验 `Q4` 借助仅收录进行中订单的部分唯一索引仅耗时 0.012 ms（提速 343.1 倍）；增量轮询 `Q6` 仅 0.026 ms。附近检索 `Q5` 的 `abs()` 包围盒谓词不可走索引，禁用与否均为顺序扫描（6～7 ms）；等价的区间改写候选 `Q5′` 可命中 `idx_bikes_current_xy` 位图扫描降至 1.539 ms，但尚未并入主干（见 7.4 与 8.2 节）。全量 7.9 万辆车监控 `Q7` 为 46.738 ms（逐车探测部分唯一索引，订单堆表零读取；计入客户端取回全部结果的端到端耗时约 60 ms），7 日热力网格 `Q8` 为 76.832 ms，`v_user_ride_stats` 全量聚合 `Q9` 为 58.172 ms，三者与是否禁用索引无关。各查询的服务端执行时间均满足表 3-3 的性能目标。
 
 == 系统问题发现、改进与完善
 

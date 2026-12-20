@@ -1,76 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="840" height="380" viewBox="0 0 840 380">
-<defs>
-  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-    <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
-  </marker>
-  <marker id="arrow-navy" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1B365D"/>
-  </marker>
-  <marker id="arrow-open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-    <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#334155" stroke-width="1.4"/>
-  </marker>
-</defs>
-<rect width="840" height="380" fill="#FFFFFF"/>
-<text x="420" y="26" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="12.5" fill="#1B365D" font-weight="bold" text-anchor="middle">核心查询索引启用前后中位执行耗时对比（PostgreSQL 17.12，10.2 万订单 / 7.9 万车辆）</text>
-<rect x="530" y="40" width="14" height="12" rx="2" fill="#94A3B8" stroke="#64748B" stroke-width="0.8"/>
-<text x="550" y="50" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10.5" fill="#334155" font-weight="normal" text-anchor="start">无索引 / 优化前 (ms)</text>
-<rect x="685" y="40" width="14" height="12" rx="2" fill="#1B365D" stroke="#1B365D" stroke-width="0.8"/>
-<text x="705" y="50" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10.5" fill="#1B365D" font-weight="normal" text-anchor="start">索引优化后 (ms)</text>
-<line x1="152.0" y1="66" x2="152.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="152.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">0 ms</text>
-<line x1="242.0" y1="66" x2="242.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="242.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">1 ms</text>
-<line x1="332.0" y1="66" x2="332.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="332.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">2 ms</text>
-<line x1="422.0" y1="66" x2="422.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="422.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">3 ms</text>
-<line x1="512.0" y1="66" x2="512.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="512.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">4 ms</text>
-<line x1="602.0" y1="66" x2="602.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="602.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">5 ms</text>
-<line x1="692.0" y1="66" x2="692.0" y2="340" stroke="#E2E8F0" stroke-width="1.0"/>
-<text x="692.0" y="358" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" font-weight="normal" text-anchor="middle">6 ms</text>
-<line x1="152" y1="66" x2="152" y2="340" stroke="#334155" stroke-width="1.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="420" viewBox="0 0 840 420">
+<rect width="840" height="100%" fill="#FFFFFF"/>
+<text x="420" y="26" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="12.5" fill="#1B365D" font-weight="bold" text-anchor="middle">核心查询索引启用前后最小执行耗时对比（PostgreSQL 17.12，10.2 万订单 / 7.9 万车辆）</text>
+<rect x="440" y="40" width="14" height="12" rx="2" fill="#94A3B8" stroke="#64748B" stroke-width="0.8"/>
+<text x="460" y="50" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10.5" fill="#334155" text-anchor="start">无索引 (ms)</text>
+<rect x="556" y="40" width="14" height="12" rx="2" fill="#1B365D" stroke="#1B365D" stroke-width="0.8"/>
+<text x="576" y="50" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10.5" fill="#1B365D" text-anchor="start">有索引 (ms)</text>
+<rect x="672" y="40" width="14" height="12" rx="2" fill="#8DA9D6" stroke="#1B365D" stroke-width="0.8"/>
+<text x="692" y="50" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10.5" fill="#1B365D" text-anchor="start">区间改写候选 (ms)</text>
+<text x="152" y="404" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" text-anchor="middle">0 ms</text>
+<line x1="252" y1="66" x2="252" y2="386" stroke="#E2E8F0" stroke-width="1.0"/>
+<text x="252" y="404" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" text-anchor="middle">2 ms</text>
+<line x1="352" y1="66" x2="352" y2="386" stroke="#E2E8F0" stroke-width="1.0"/>
+<text x="352" y="404" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" text-anchor="middle">4 ms</text>
+<line x1="452" y1="66" x2="452" y2="386" stroke="#E2E8F0" stroke-width="1.0"/>
+<text x="452" y="404" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" text-anchor="middle">6 ms</text>
+<line x1="552" y1="66" x2="552" y2="386" stroke="#E2E8F0" stroke-width="1.0"/>
+<text x="552" y="404" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" text-anchor="middle">8 ms</text>
+<line x1="652" y1="66" x2="652" y2="386" stroke="#E2E8F0" stroke-width="1.0"/>
+<text x="652" y="404" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="10" fill="#475569" text-anchor="middle">10 ms</text>
+<line x1="152" y1="66" x2="152" y2="386" stroke="#334155" stroke-width="1.2"/>
 <text x="142" y="92" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q1 用户历史分页</text>
-<rect x="152" y="74" width="368.8" height="14" rx="2" fill="#94A3B8"/>
-<text x="526.8199999999999" y="85" font-family="Consolas, monospace" font-size="9.8" fill="#475569" font-weight="normal" text-anchor="start">4.098 ms</text>
+<rect x="152" y="74" width="166.9" height="14" rx="2" fill="#94A3B8"/>
+<text x="324.9" y="85" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">3.337 ms</text>
 <rect x="152" y="91" width="3.0" height="14" rx="2" fill="#1B365D"/>
-<text x="161" y="102" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.021 ms</text>
+<text x="161.0" y="102" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.051 ms</text>
 <rect x="748" y="79" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
-<text x="784" y="94" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 195.1×</text>
+<text x="784.0" y="94" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 65.4×</text>
 <text x="142" y="138" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q2 车辆历史分页</text>
-<rect x="152" y="120" width="398.4" height="14" rx="2" fill="#94A3B8"/>
-<text x="556.43" y="131" font-family="Consolas, monospace" font-size="9.8" fill="#475569" font-weight="normal" text-anchor="start">4.427 ms</text>
+<rect x="152" y="120" width="266.4" height="14" rx="2" fill="#94A3B8"/>
+<text x="424.4" y="131" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">5.329 ms</text>
 <rect x="152" y="137" width="3.0" height="14" rx="2" fill="#1B365D"/>
-<text x="161" y="148" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.030 ms</text>
+<text x="161.0" y="148" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.046 ms</text>
 <rect x="748" y="125" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
-<text x="784" y="140" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 147.6×</text>
+<text x="784.0" y="140" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 115.8×</text>
 <text x="142" y="184" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q3 单日订单统计</text>
-<rect x="152" y="166" width="471.8" height="14" rx="2" fill="#94A3B8"/>
-<text x="629.78" y="177" font-family="Consolas, monospace" font-size="9.8" fill="#475569" font-weight="normal" text-anchor="start">5.242 ms</text>
-<rect x="152" y="183" width="110.2" height="14" rx="2" fill="#1B365D"/>
-<text x="268.15999999999997" y="194" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">1.224 ms</text>
+<rect x="152" y="166" width="233.0" height="14" rx="2" fill="#94A3B8"/>
+<text x="391.0" y="177" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">4.660 ms</text>
+<rect x="152" y="183" width="19.9" height="14" rx="2" fill="#1B365D"/>
+<text x="177.8" y="194" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.397 ms</text>
 <rect x="748" y="171" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
-<text x="784" y="186" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 4.3×</text>
+<text x="784.0" y="186" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 11.7×</text>
 <text x="142" y="230" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q4 开锁防重校验</text>
-<rect x="152" y="212" width="358.1" height="14" rx="2" fill="#94A3B8"/>
-<text x="516.11" y="223" font-family="Consolas, monospace" font-size="9.8" fill="#475569" font-weight="normal" text-anchor="start">3.979 ms</text>
+<rect x="152" y="212" width="205.8" height="14" rx="2" fill="#94A3B8"/>
+<text x="363.9" y="223" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">4.117 ms</text>
 <rect x="152" y="229" width="3.0" height="14" rx="2" fill="#1B365D"/>
-<text x="161" y="240" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.007 ms</text>
+<text x="161.0" y="240" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.012 ms</text>
 <rect x="748" y="217" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
-<text x="784" y="232" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 568.4×</text>
-<text x="142" y="276" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q5 附近检索改写</text>
-<rect x="152" y="258" width="495.9" height="14" rx="2" fill="#94A3B8"/>
-<text x="653.9" y="269" font-family="Consolas, monospace" font-size="9.8" fill="#475569" font-weight="normal" text-anchor="start">5.510 ms</text>
-<rect x="152" y="275" width="51.6" height="14" rx="2" fill="#1B365D"/>
-<text x="209.57" y="286" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.573 ms</text>
-<rect x="748" y="263" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
-<text x="784" y="278" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 9.6×</text>
-<text x="142" y="322" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q6 骑行监控轮询</text>
-<rect x="152" y="304" width="288.6" height="14" rx="2" fill="#94A3B8"/>
-<text x="446.63" y="315" font-family="Consolas, monospace" font-size="9.8" fill="#475569" font-weight="normal" text-anchor="start">3.207 ms</text>
-<rect x="152" y="321" width="3.0" height="14" rx="2" fill="#1B365D"/>
-<text x="161" y="332" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.024 ms</text>
-<rect x="748" y="309" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
-<text x="784" y="324" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 133.6×</text>
+<text x="784.0" y="232" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 343.1×</text>
+<text x="142" y="276" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q5 附近检索（现行实现）</text>
+<rect x="152" y="258" width="302.9" height="14" rx="2" fill="#94A3B8"/>
+<text x="460.9" y="269" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">6.057 ms</text>
+<rect x="152" y="275" width="361.1" height="14" rx="2" fill="#1B365D"/>
+<text x="519.1" y="286" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">7.222 ms</text>
+<rect x="758" y="263" width="62" height="22" rx="11" fill="#FEF3C7" stroke="#B45309" stroke-width="1.0"/>
+<text x="789.0" y="278" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#B45309" font-weight="bold" text-anchor="middle">未走索引</text>
+<text x="142" y="322" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q5′ 附近检索改写候选</text>
+<rect x="152" y="304" width="252.8" height="14" rx="2" fill="#94A3B8"/>
+<text x="410.8" y="315" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">5.055 ms</text>
+<rect x="152" y="321" width="77.0" height="14" rx="2" fill="#8DA9D6"/>
+<text x="234.9" y="332" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">1.539 ms</text>
+<rect x="748" y="309" width="72" height="22" rx="11" fill="#FFFFFF" stroke="#1B365D" stroke-width="1.0"/>
+<text x="784.0" y="324" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="middle">候选 3.3×</text>
+<text x="142" y="368" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="11" fill="#0F172A" font-weight="bold" text-anchor="end">Q6 骑行监控轮询</text>
+<rect x="152" y="350" width="141.7" height="14" rx="2" fill="#94A3B8"/>
+<text x="299.7" y="361" font-family="Consolas, monospace" font-size="9.8" fill="#475569" text-anchor="start">2.834 ms</text>
+<rect x="152" y="367" width="3.0" height="14" rx="2" fill="#1B365D"/>
+<text x="161.0" y="378" font-family="Consolas, monospace" font-size="9.8" fill="#1B365D" font-weight="bold" text-anchor="start">0.026 ms</text>
+<rect x="748" y="355" width="72" height="22" rx="11" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.0"/>
+<text x="784.0" y="370" font-family="SimHei, Microsoft YaHei, sans-serif" font-size="9.8" fill="#0F766E" font-weight="bold" text-anchor="middle">提速 109.0×</text>
 </svg>
