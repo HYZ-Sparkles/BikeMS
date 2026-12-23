@@ -6,3 +6,7 @@
 
 - 改密后登录态保持至自然过期（否决：用户明确要求改密后重新登录验证新密码）
 - 服务端会话表或凭证黑名单（否决：为单一吊销场景引入存储与逐请求校验成本）
+
+## 后续修订（2026-12-20，核对代码）
+
+- **pwd_changed_at 的「默认当前时间」** — _与正文有偏差_：该列为 `TIMESTAMP NOT NULL` 且**无数据库默认值**，注册时由 ORM 字段默认 `default_factory=utcnow_naive`（`models.py`）写入 naive UTC，改密时由接口显式更新。原因是全库时间约定——时间一律由应用层写 naive UTC，SQL 不用 `now()`；数据库服务器时区为 +08，`DEFAULT now()` 会与 JWT `iat` 的 UTC 相差 8 小时（见 ADR 0013）。鉴权比较口径为 `iat`（转 naive UTC）不早于 `pwd_changed_at`，与正文一致。

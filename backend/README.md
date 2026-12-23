@@ -75,6 +75,7 @@ uv run uvicorn bikems.main:app --reload        # 启动开发服务器(8000)
 uv run pytest                                  # 跑测试（先读仓库根 .env）
 uv run python scripts/init_db.py               # 一键重建 + 导入摩拜历史数据 + 注册管理员（约 4s）
 uv run python scripts/register_admin.py        # 单独注册/重置管理员（默认 admin/admin123）
+uv run python scripts/bench_perf.py              # 核心查询性能基准（只读；报告表 7-2 数据来源，需先 init_db 导入全量数据）
 ```
 
 init_db 导入口径（工单 03）：清洗丢弃「终点哨兵（120.487, 31.477 附近）」4 行与「起终点直线速度 > 35 km/h」5 行（重叠 3 行，净丢 6 行，导入订单 102355）；历史订单 track 一律 NULL、distance 按起终点直线距离回填；派生 u_<userid> 用户（占位口令不可登录）与车辆（位置=最后一单终点、total_rides=订单数）；导入后序列推进到各表 MAX(id)。

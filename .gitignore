@@ -11,3 +11,5 @@ logs/
 PPT/
 *.pdf
 *.png
+
+/report/
